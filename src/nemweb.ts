@@ -62,80 +62,84 @@ function extractFileDatetime(fileName: string): Date | null {
 }
 
 /**
- * Download a zip file as raw bytes.
+ * Download a zip file and return its body as a ReadableStream.
  */
-export async function downloadZipBytes(
+export async function downloadZipStream(
     fileName: string,
     folderName: string,
-): Promise<Uint8Array> {
+): Promise<ReadableStream> {
     const zipUrl = `${CURRENT_DIR}/${folderName}/${fileName}`;
     const response = await fetch(zipUrl);
 
     if (!response.ok) {
-    throw new Error(`Failed to download ${zipUrl}: ${response.status} ${response.statusText}`);
-    }
+      throw new Error(`Failed to download ${zipUrl}: ${response.status} ${response.statusText}`);
+      }
 
-    return new Uint8Array(await response.arrayBuffer());
+    if (!response.body) {
+      throw new Error('No response body');
+      }
+
+    return response.body as ReadableStream;
 }
 
 /**
  * Get the latest file in a folder that is newer than the given timestamp,
- * and download its zip content.
+ * and return a stream of its zip content.
  * Returns null if no file is newer than the timestamp.
  */
-export async function getLatestZipInfoAndBytes(
+export async function getLatestZipStream(
     folderName: string,
     sinceMs: number | null = null,
-): Promise<(LatestZipInfo & { content: Uint8Array }) | null> {
+): Promise<(LatestZipInfo & { stream: ReadableStream }) | null> {
     const url = `${CURRENT_DIR}/${folderName}`;
     const response = await fetch(url);
 
     if (!response.ok) {
-    return null;
-    }
+      return null;
+      }
 
     const html = await response.text();
     const parsed = parseDirectoryListing(html, folderName);
 
     if (parsed.files.length === 0) {
-    return null;
-    }
+      return null;
+      }
 
     // Files are sorted descending. Find first one newer than timestamp.
     for (const file of parsed.files) {
-    const fileDate = extractFileDatetime(file.name);
-    if (!fileDate) continue;
+      const fileDate = extractFileDatetime(file.name);
+      if (!fileDate) continue;
 
-    if (sinceMs === null) {
-        // No filter, download the latest
-       try {
-         const content = await downloadZipBytes(file.name, folderName);
-         return {
-           fileName: file.name,
-           date: fileDate,
-           size: file.size,
-           content,
-          };
-       } catch {
-         return null;
-        }
-      }
+      if (sinceMs === null) {
+          // No filter, stream the latest
+          try {
+              const stream = await downloadZipStream(file.name, folderName);
+              return {
+                  fileName: file.name,
+                  date: fileDate,
+                  size: file.size,
+                  stream,
+                  };
+              } catch {
+                  return null;
+                  }
+              }
 
-    if (fileDate.getTime() > sinceMs) {
-        // Found a newer file, download it
-       try {
-         const content = await downloadZipBytes(file.name, folderName);
-         return {
-           fileName: file.name,
-           date: fileDate,
-           size: file.size,
-           content,
-          };
-       } catch {
-         return null;
-        }
-      }
-    }
+      if (fileDate.getTime() > sinceMs) {
+          // Found a newer file, stream it
+          try {
+              const stream = await downloadZipStream(file.name, folderName);
+              return {
+                  fileName: file.name,
+                  date: fileDate,
+                  size: file.size,
+                  stream,
+                  };
+              } catch {
+                  return null;
+                  }
+              }
+          }
 
     return null; // Nothing newer
 }

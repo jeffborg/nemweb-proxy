@@ -1,7 +1,6 @@
 export {
-    parseDirectoryListing,
-    getLatestZipInfoAndBytes,
-    downloadZipBytes,
+    getLatestZipStream,
+    downloadZipStream,
 } from './nemweb.js';
 
 export {
