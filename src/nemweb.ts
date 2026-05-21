@@ -1,10 +1,6 @@
-import { fetch } from 'undici';
-import * as fs from 'fs/promises';
-import * as path from 'path';
-import * as os from 'os';
-import * as crypto from 'crypto';
-import yauzl from 'yauzl';
-import { ParsedDirectory, ZipFileContent } from './types';
+import yauzl, { Entry } from 'yauzl';
+import { ReadStream } from 'fs';
+import { FileInfo, ParsedDirectory, ZipFileContent } from './types.js';
 
 const BASE_URL = 'https://nemweb.com.au';
 const CURRENT_DIR = `${BASE_URL}/Reports/CURRENT`;
@@ -12,27 +8,31 @@ const CURRENT_DIR = `${BASE_URL}/Reports/CURRENT`;
 /**
  * Parse the HTML directory listing from nemweb.
  * Format: "Day, Month Date, Year HH:MM AM/PM <size> <A HREF=\"...\">filename</A>"
+ *
+ * Example line:
+ * "       Thursday, May 21, 2026 01:37 PM       587997 <A HREF=\".../PUBLIC_...zip\">PUBLIC_...zip</A>"
  */
 export function parseDirectoryListing(html: string, folderName: string): ParsedDirectory {
   const files: ParsedDirectory['files'] = [];
-  
-  // Match file rows (skip directory entries like "[To Parent Directory]")
-  // The pattern captures: date, size (numeric only), and filename from href
-  const fileRegex = /(\w+),\s+(\w+\s+\d+,\s+\d+\s+\d+:\d+\s+[AP]M)\s+<\d+>\s+<A\s+HREF="([^"]+\.zip)">/gi;
+
+  // Match file rows with zip extension and numeric size
+  const fileRegex = /(\w+),\s+(\w+\s+\d+,\s+\d+\s+\d{2}:\d{2}\s+[AP]M)\s+(\d+)\s+<A\s+HREF="[^"]*\/([^"]+\.zip)"/gi;
   let match;
-  
+
   while ((match = fileRegex.exec(html)) !== null) {
-   const [, , dateStr, fileName] = match;
-    const date = parseDate(dateStr.trim());
-    
+    const dateStr = match[2].trim();
+    const size = parseInt(match[3], 10);
+    const fileName = match[4];
+    const date = parseDate(dateStr);
+
     if (date && fileName) {
-     files.push({ name: fileName, date, size: 0 });
+      files.push({ name: fileName, date, size });
     }
   }
-  
+
   // Sort by date descending (latest first)
   files.sort((a, b) => b.date.getTime() - a.date.getTime());
-  
+
   return {
     name: folderName,
     files,
@@ -45,7 +45,7 @@ export function parseDirectoryListing(html: string, folderName: string): ParsedD
 function parseDate(dateStr: string): Date | null {
   try {
     const d = new Date(dateStr);
-    return isNaN(d.getTime()) ? null : d;
+    return Number.isNaN(d.getTime()) ? null : d;
   } catch {
     return null;
   }
@@ -57,98 +57,99 @@ function parseDate(dateStr: string): Date | null {
 export async function fetchDirectoryListing(folderName: string): Promise<ParsedDirectory> {
   const url = `${CURRENT_DIR}/${folderName}`;
   const response = await fetch(url);
-  
+
   if (!response.ok) {
     throw new Error(`Failed to fetch ${url}: ${response.status} ${response.statusText}`);
   }
-  
+
   const html = await response.text();
   return parseDirectoryListing(html, folderName);
 }
 
 /**
- * Get the latest file from a folder
+ * Get the latest file info from a folder (name, date, size).
  */
-export async function getLatestFile(folderName: string): Promise<string> {
+export async function getLatestFileInfo(folderName: string): Promise<FileInfo> {
   const listing = await fetchDirectoryListing(folderName);
-  
+
   if (listing.files.length === 0) {
     throw new Error(`No files found for folder: ${folderName}`);
   }
-  
-  return listing.files[0].name;
+
+  const file = listing.files[0];
+  return { name: file.name, date: file.date, size: file.size };
 }
 
 /**
  * Download a zip file and extract its contents.
- * Returns the extracted file content.
+ * Uses yauzl for in-memory zip extraction.
  */
 export async function downloadAndExtractZip(
   fileName: string,
   folderName: string,
-  tempDir: string
 ): Promise<ZipFileContent> {
   const zipUrl = `${CURRENT_DIR}/${folderName}/${fileName}`;
-  
+
   // Download zip buffer
   const response = await fetch(zipUrl);
-  
+
   if (!response.ok) {
     throw new Error(`Failed to download ${zipUrl}: ${response.status} ${response.statusText}`);
   }
-  
+
   const zipBuffer = Buffer.from(await response.arrayBuffer());
-  
+
   // Extract zip in-memory using yauzl
-  return new Promise((resolve, reject) => {
-   yauzl.fromBuffer(zipBuffer, { lazyStats: true }, async (err, zip) => {
-     if (err) return reject(err);
-      
-     let extracted: ZipFileContent | null = null;
-      
-     zip.on('entry', (entry) => {
-        // Skip directories
-       if (entry.isDirectory) return;
-        
-       zip.openReadStream(entry, (openErr, readStream) => {
-         if (openErr) return reject(openErr);
-          
-         const chunks: Buffer[] = [];
-         readStream!.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
-         readStream!.on('end', () => {
-           extracted = {
-             fileName: path.basename(entry.fileName),
-             data: Buffer.concat(chunks),
-            };
-           zip.close();
-            // Resolve once we've processed all entries
-            // (typically just one file per zip)
-            if (extracted) {
-              resolve(extracted);
+  return new Promise<ZipFileContent>((resolve, reject) => {
+    yauzl.fromBuffer(zipBuffer, { lazyStat: true }, (err, zip) => {
+      if (err) return reject(err);
+      if (!zip) return reject(new Error('Failed to open zip'));
+
+      let resolved = false;
+      const entries: Entry[] = [];
+
+      zip.on('entry', (entry) => {
+        if (!entry.isDirectory) {
+          entries.push(entry);
+        }
+      });
+
+      zip.on('end', () => {
+        if (entries.length === 0) {
+          return reject(new Error('Zip file is empty'));
+        }
+
+        // Extract the first file (CSV files are typically the only content)
+        const targetEntry = entries[0];
+        zip.openReadStream(targetEntry, (openErr, readStream) => {
+          if (openErr) return reject(openErr);
+          if (!readStream) return reject(new Error('Failed to open read stream'));
+
+          const chunks: Buffer[] = [];
+          readStream.on('data', (chunk) =>
+            chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk),
+          );
+          readStream.on('end', () => {
+            if (!resolved) {
+              resolved = true;
+              resolve({
+                fileName: targetEntry.fileName.replace(/.*\//, ''),
+                data: Buffer.concat(chunks),
+              });
+            }
+          });
+          readStream.on('error', (e) => {
+            if (!resolved) {
+              resolved = true;
+              reject(e);
             }
           });
         });
       });
-       
+
       zip.on('error', (err) => reject(err));
-       
-      // Handle empty zips
-      if (zip.entryCount === 0) {
-        reject(new Error('Zip file is empty'));
-      }
     });
   });
-}
-
-/**
- * Clean up a temporary directory
- */
-export async function cleanupTempDir(tempDir: string): Promise<void> {
-  try {
-    await fs.rm(tempDir, { recursive: true, force: true });
-  } catch {
-    // Ignore cleanup errors
-  }
 }
 
 /**
@@ -156,23 +157,14 @@ export async function cleanupTempDir(tempDir: string): Promise<void> {
  * Downloads, unzips, and returns the content.
  */
 export async function getLatestZipContent(
-  folderName: string
+  folderName: string,
 ): Promise<ZipFileContent> {
   const listing = await fetchDirectoryListing(folderName);
   const latestFile = listing.files[0];
-  
+
   if (!latestFile) {
     throw new Error(`No files found for folder: ${folderName}`);
   }
-  
-  // Create temp directory
-  const tempDir = path.join(os.tmpdir(), `nemweb_${crypto.randomBytes(4).toString('hex')}`);
-  await fs.mkdir(tempDir, { recursive: true });
-  
-  try {
-    return await downloadAndExtractZip(latestFile.name, folderName, tempDir);
-  } finally {
-    // Always clean up temp files
-    await cleanupTempDir(tempDir);
-  }
+
+  return downloadAndExtractZip(latestFile.name, folderName);
 }
