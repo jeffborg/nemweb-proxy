@@ -1,50 +1,59 @@
 #!/usr/bin/env node
 /**
- * Test script: fetch latest PREDISPATCHFCST and parse CSV
+ * Test script: fetch latest PREDISPATCHFCST and show metadata
  */
-import { getLatestFileInfo, downloadAndExtractZip } from './nemweb.js';
-import { parseAemcCsv } from './csv/parser.js';
+import { getLatestFileInfoSince } from './nemweb.js';
 
 async function main() {
-  console.log('Fetching latest PREDISPATCHFCST file...\n');
+  console.log('Testing getLatestFileInfoSince...\n');
 
+   // Test 1: Get latest file (no timestamp filter)
+  console.log('=== Test 1: Latest PREDISPATCHFCST ===');
   try {
-    const fileInfo = await getLatestFileInfo('PREDISPATCHFCST');
-    console.log('Latest file:', fileInfo.name);
-    console.log('Date:', fileInfo.date);
-    console.log('Size:', fileInfo.size);
-    console.log();
-
-    console.log('Downloading and extracting...\n');
-    const zipContent = await downloadAndExtractZip(fileInfo.name, 'PREDISPATCHFCST');
-    console.log('Extracted:', zipContent.fileName);
-    console.log('Size:', zipContent.data.length, 'bytes');
-    console.log();
-
-    console.log('Parsing CSV...\n');
-    const parsed = parseAemcCsv(zipContent.data);
-    console.log('Control:');
-    console.log('  Market:', parsed.control.market);
-    console.log('  Report:', parsed.control.reportName);
-    console.log('  Date:', parsed.control.date, parsed.control.time);
-    console.log('  Tables:', parsed.tables.length);
-    console.log();
-
-    for (const table of parsed.tables.slice(0, 3)) {
-      console.log(`Table: ${table.sectionCode}.${table.tableName} (${table.rows.length} rows)`);
-      console.log(`  Columns: ${table.columns.join(', ')}`);
-      if (table.rows.length > 0) {
-        console.log('  First row:');
-        for (const [key, value] of Object.entries(table.rows[0].values).slice(0, 4)) {
-          console.log(`     ${key}: ${value}`);
-         }
-        }
-      console.log();
-       }
-      } catch (error) {
-    console.error('Error:', error);
-    process.exit(1);
-      }
+    const latest = await getLatestFileInfoSince('PREDISPATCHFCST', null);
+    if (latest) {
+      console.log('File:', latest.name);
+      console.log('Date:', latest.date.toISOString());
+      console.log('Size:', latest.size);
+     } else {
+      console.log('No files found.');
      }
+   } catch (error) {
+    console.error('Error:', error);
+   }
+  console.log();
+
+   // Test 2: Get file newer than timestamp
+  console.log('=== Test 2: PREDISPATCHFCST since 2026-05-20 ===');
+  try {
+    const ts = new Date('2026-05-20T00:00:00+10:00').getTime();
+    const newer = await getLatestFileInfoSince('PREDISPATCHFCST', ts);
+    if (newer) {
+      console.log('File:', newer.name);
+      console.log('Date:', newer.date.toISOString());
+      console.log('Size:', newer.size);
+     } else {
+      console.log('No files newer than timestamp.');
+     }
+   } catch (error) {
+    console.error('Error:', error);
+   }
+  console.log();
+
+   // Test 3: Market_Notice folder
+  console.log('=== Test 3: Latest Market_Notice ===');
+  try {
+    const latest = await getLatestFileInfoSince('Market_Notice', null);
+    if (latest) {
+      console.log('File:', latest.name);
+      console.log('Date:', latest.date.toISOString());
+      console.log('Size:', latest.size);
+     } else {
+      console.log('No files found.');
+     }
+   } catch (error) {
+    console.error('Error:', error);
+   }
+}
 
 main();
