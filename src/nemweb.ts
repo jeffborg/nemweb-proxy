@@ -1,4 +1,4 @@
-import { FileInfo, ParsedDirectory, LatestZipInfo, FolderListing } from './types.js';
+import { FileInfo, ParsedDirectory, LatestZip, FolderListing } from './types.js';
 
 const BASE_URL = 'https://nemweb.com.au';
 const CURRENT_DIR = `${BASE_URL}/Reports/CURRENT`;
@@ -6,22 +6,26 @@ const CURRENT_DIR = `${BASE_URL}/Reports/CURRENT`;
 /**
  * Parse the HTML directory listing from nemweb.
  * Format: "Day, Month Date, Year HH:MM AM/PM <size> <A HREF=\"...\">filename</A>"
+ * Returns all files (zip and non-zip) with a type discriminator.
  */
 export function parseDirectoryListing(html: string, folderName: string): ParsedDirectory {
     const files: ParsedDirectory['files'] = [];
 
-    const fileRegex = /(\w+),\s+(\w+\s+\d+,\s+\d+\s+\d{2}:\d{2}\s+[AP]M)\s+(\d+)\s+<A\s+HREF="[^"]*\/([^"]+\.zip)"/gi;
+    // Match: ...>FILENAME.ZIP" or ...>FILENAME
+    const fileRegex = /(\w+),\s+(\w+\s+\d+,\s+\d+\s+\d{2}:\d{2}\s+[AP]M)\s+(\d+)\s+<A\s+HREF="[^"]*\/([^"]+)"[^>]*>/gi;
     let match;
 
     while ((match = fileRegex.exec(html)) !== null) {
-      const dateStr = match[2].trim();
-      const size = parseInt(match[3], 10);
-      const fileName = match[4];
-      const date = parseDate(dateStr);
+        const dateStr = match[2].trim();
+        const size = parseInt(match[3], 10);
+        const fileName = match[4];
+        const date = parseDate(dateStr);
 
-      if (date && fileName) {
-        files.push({ name: fileName, date, size });
-      }
+        if (date && fileName) {
+            const ext = fileName.split('.').pop()?.toLowerCase();
+            const type = ext === 'zip' ? 'zip' as const : 'file' as const;
+            files.push({ name: fileName, date, size, type });
+        }
     }
 
     files.sort((a, b) => b.date.getTime() - a.date.getTime());
@@ -31,10 +35,10 @@ export function parseDirectoryListing(html: string, folderName: string): ParsedD
 
 function parseDate(dateStr: string): Date | null {
     try {
-      const d = new Date(dateStr);
-      return Number.isNaN(d.getTime()) ? null : d;
+        const d = new Date(dateStr);
+        return Number.isNaN(d.getTime()) ? null : d;
     } catch {
-      return null;
+        return null;
     }
 }
 
@@ -55,31 +59,79 @@ export function extractFileDatetime(fileName: string): Date | null {
     const minute = parseInt(minStr, 10);
 
     try {
-      return new Date(year, month, day, hour, minute);
+        return new Date(year, month, day, hour, minute);
     } catch {
-      return null;
+        return null;
     }
 }
 
 /**
- * Download a zip file and return its body as a ReadableStream.
+ * Download any file and return its body as a ReadableStream.
  */
-export async function downloadZipStream(
+export async function downloadAnyStream(
     fileName: string,
     folderName: string,
 ): Promise<ReadableStream> {
-    const zipUrl = `${CURRENT_DIR}/${folderName}/${fileName}`;
-    const response = await fetch(zipUrl);
+    const fileUrl = `${CURRENT_DIR}/${folderName}/${fileName}`;
+    const response = await fetch(fileUrl);
 
     if (!response.ok) {
-      throw new Error(`Failed to download ${zipUrl}: ${response.status} ${response.statusText}`);
-      }
+        throw new Error(`Failed to download ${fileUrl}: ${response.status} ${response.statusText}`);
+    }
 
     if (!response.body) {
-      throw new Error('No response body');
-      }
+        throw new Error('No response body');
+    }
 
     return response.body as ReadableStream;
+}
+
+/**
+ * Stream a specific file by name from a folder.
+ */
+export async function getFile(
+    fileName: string,
+    folderName: string,
+): Promise<ReadableStream> {
+    return downloadAnyStream(fileName, folderName);
+}
+
+/**
+ * Get the latest file in a folder that matches the expected nemweb naming format.
+ * Falls back to the first file (sorted by timestamp) if no files match the pattern.
+ * Returns null if no files exist.
+ */
+export async function getLatestZipOnly(
+    folderName: string,
+): Promise<LatestZip | null> {
+    const url = `${CURRENT_DIR}/${folderName}`;
+    const response = await fetch(url);
+
+    if (!response.ok) {
+        return null;
+    }
+
+    const html = await response.text();
+    const parsed = parseDirectoryListing(html, folderName);
+
+    if (parsed.files.length === 0) {
+        return null;
+    }
+
+    // Try to find a file matching the expected nemweb naming pattern
+    const matchIdx = parsed.files.findIndex(f => extractFileDatetime(f.name) !== null);
+
+    if (matchIdx === -1) {
+        // No files match the pattern — fall back to the first file
+        const file = parsed.files[0];
+        return { fileName: file.name, date: file.date, size: file.size, type: file.type };
+    }
+
+    const matchFile = parsed.files[matchIdx];
+    const fileDate = extractFileDatetime(matchFile.name);
+    if (!fileDate) return null;
+
+    return { fileName: matchFile.name, date: fileDate, size: matchFile.size, type: matchFile.type };
 }
 
 /**
@@ -92,71 +144,23 @@ export async function getFolderListing(
     const response = await fetch(url);
 
     if (!response.ok) {
-              return null;
+        return null;
     }
 
     const html = await response.text();
     const parsed = parseDirectoryListing(html, folderName);
 
     if (parsed.files.length === 0) {
-              return null;
+        return null;
     }
 
     return {
-              folder: folderName,
-              files: parsed.files.map((f) => ({
-                  name: f.name,
-                  date: f.date.toISOString(),
-                  size: f.size,
-              })),
+        folder: folderName,
+        files: parsed.files.map((f) => ({
+            name: f.name,
+            date: f.date.toISOString(),
+            size: f.size,
+            type: f.type,
+        })),
     };
-}
-
-/**
- * Stream a specific zip file by name from a folder.
- */
-export async function getZipStream(
-    fileName: string,
-    folderName: string,
-): Promise<ReadableStream> {
-    return downloadZipStream(fileName, folderName);
-}
-
-/**
- * Get the latest file in a folder and return a stream of its zip content.
- * Returns null if no files exist.
- */
-export async function getLatestZipOnly(
-    folderName: string,
-): Promise<(LatestZipInfo & { stream: ReadableStream }) | null> {
-    const url = `${CURRENT_DIR}/${folderName}`;
-    const response = await fetch(url);
-
-    if (!response.ok) {
-              return null;
-    }
-
-    const html = await response.text();
-    const parsed = parseDirectoryListing(html, folderName);
-
-    if (parsed.files.length === 0) {
-              return null;
-    }
-
-    // First file (sorted descending) is the latest
-    const file = parsed.files[0];
-    const fileDate = extractFileDatetime(file.name);
-    if (!fileDate) return null;
-
-    try {
-              const stream = await downloadZipStream(file.name, folderName);
-              return {
-                  fileName: file.name,
-                  date: fileDate,
-                  size: file.size,
-                  stream,
-              };
-    } catch {
-              return null;
-    }
 }

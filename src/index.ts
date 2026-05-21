@@ -1,13 +1,14 @@
 export {
     getFolderListing,
-    getZipStream,
     getLatestZipOnly,
-    downloadZipStream,
+    getFile,
+    downloadAnyStream,
 } from './nemweb.js';
 
 export {
     ParsedDirectory,
     FileInfo,
+    LatestZip,
     LatestZipInfo,
     FolderListing,
 } from './types.js';

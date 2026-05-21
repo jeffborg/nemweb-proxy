@@ -4,13 +4,29 @@ Cloudflare Worker and TypeScript library for fetching and streaming NEMWeb data 
 
 ## Overview
 
-This project provides a programmatic interface to [nemweb.com.au](https://nemweb.com.au/Reports/CURRENT), which serves NEMWeb market data as a web server directory listing of zip files containing CSV data.
+This project provides a programmatic interface to [nemweb.com.au](https://nemweb.com.au/Reports/CURRENT), which serves NEMWeb market data as a web server directory listing of zip files (and other formats) containing CSV data.
 
-The worker fetches directory listings via HTTP, parses the HTML to extract filenames and timestamps, and streams zip files directly to clients — no in-memory buffering. It supports conditional HTTP caching with ETags and `If-Modified-Since` headers.
+The worker fetches directory listings via HTTP, parses the HTML to extract filenames and timestamps, and streams files directly to clients — no in-memory buffering. It supports conditional HTTP caching with ETags and `If-Modified-Since` headers.
 
 ## API
 
-Deployed as a Cloudflare Worker. All routes are prefixed with `/Reports/CURRENT/`.
+Deployed as a Cloudflare Worker. All routes are prefixed with `/Reports/`.
+
+### List Reports directories
+
+```
+GET /Reports/
+```
+
+Returns a JSON array of available report directories:
+
+```json
+{
+  "reports": [
+    { "name": "CURRENT", "date": "2026-05-20T23:04:00.000Z", "size": 1234 }
+  ]
+}
+```
 
 ### List folder contents
 
@@ -27,11 +43,14 @@ Returns a JSON array of files in the folder:
     {
       "name": "PUBLIC_PREDISPATCHFCST_202605211400_0000000518700246.zip",
       "date": "2026-05-21T14:00:00.000Z",
-      "size": 587997
+      "size": 587997,
+      "type": "zip"
     }
   ]
 }
 ```
+
+Also supports trailing slash: `/Reports/CURRENT/<FolderName>/`
 
 ### Get latest file
 
@@ -39,22 +58,24 @@ Returns a JSON array of files in the folder:
 GET /Reports/CURRENT/<FolderName>/latest
 ```
 
-Streams the latest zip file from the folder. Supports conditional requests:
+Streams the latest file from the folder. Supports conditional requests:
 
 - `If-Modified-Since` — returns `304 Not Modified` if the file hasn't changed
 - `If-None-Match` — returns `304 Not Modified` if the ETag matches
 
-Returns zip content with `application/zip` content type.
+Returns the file content with `application/zip` or `application/octet-stream` content type.
+
+The `latest` endpoint prioritizes files matching the nemweb datetime naming pattern (`<PREFIX>_<FOLDER>_<YYYYMMDDHHMM>_<CHECKSUM>.zip`), falling back to the most recent file by timestamp if none match.
 
 ### Get specific file
 
 ```
-GET /Reports/CURRENT/<FolderName>/<filename.zip>
+GET /Reports/CURRENT/<FolderName>/<filename>
 ```
 
-Streams a specific zip file by name. Supports the same conditional headers as `/latest`.
+Streams any file by name. Supports the same conditional headers as `/latest`.
 
-## Local Development
+### Local Development
 
 ```bash
 # Install dependencies
@@ -69,20 +90,25 @@ npx tsc --noEmit
 # Build to dist/
 npm run build
 
-# Run integration tests against live data
+# Run integration tests against live nemweb.com.au
 npm test
 ```
 
-Run `npm run dev` and visit `http://localhost:8787/Reports/CURRENT/PREDISPATCHFCST/latest` to test the API.
+Run `npm run dev` and visit:
+- `http://localhost:8787/Reports/` — list report directories
+- `http://localhost:8787/Reports/CURRENT/` — list files in CURRENT
+- `http://localhost:8787/Reports/CURRENT/PREDISPATCHFCST/` — list PREDISPATCHFCST folder
+- `http://localhost:8787/Reports/CURRENT/PREDISPATCHFCST/latest` — stream latest zip
+- `http://localhost:8787/Reports/CURRENT/PREDISPATCHFCST/<filename>` — stream specific file
 
 ## Project Structure
 
 ```
-src/worker.ts          ← Cloudflare Worker entry point (routing, CORS, caching)
-src/nemweb.ts          ← Core library (HTML parsing, zip streaming, folder listing)
-src/types.ts           ← Interface definitions
-src/test.ts            ← Integration tests against live nemweb.com.au
-src/index.ts           ← Library exports
+src/worker.ts           ← Cloudflare Worker entry point (routing, CORS, caching)
+src/nemweb.ts           ← Core library (HTML parsing, file streaming, folder listing)
+src/types.ts            ← Interface definitions
+src/test.ts             ← Integration tests against live nemweb.com.au
+src/index.ts            ← Library exports
 ```
 
 ## Data Format
