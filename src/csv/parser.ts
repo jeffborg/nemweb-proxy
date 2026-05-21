@@ -74,15 +74,15 @@ export function parseAemcCsv(content: string | Buffer): AemcParsedFile {
 
    const control: AemcControlRow = {
      type: 'C',
-     market: parsedLines[0][1][0] ?? '',
-     reportName: parsedLines[0][1][1] ?? '',
-     aemo: parsedLines[0][1][2] ?? '',
-     public: parsedLines[0][1][3] ?? '',
-     date: parsedLines[0][1][4] ?? '',
-     time: parsedLines[0][1][5] ?? '',
-     runNo: parsedLines[0][1][6] ?? '',
-     sectionCode: parsedLines[0][1][7] ?? '',
-     prevRunNo: parsedLines[0][1][8] ?? '',
+     market: parsedLines[0][1][1] ?? '',
+     reportName: parsedLines[0][1][2] ?? '',
+     aemo: parsedLines[0][1][3] ?? '',
+     public: parsedLines[0][1][4] ?? '',
+     date: parsedLines[0][1][5] ?? '',
+     time: parsedLines[0][1][6] ?? '',
+     runNo: parsedLines[0][1][7] ?? '',
+     sectionCode: parsedLines[0][1][8] ?? '',
+     prevRunNo: parsedLines[0][1][9] ?? '',
      };
 
    // Group I and D rows by table key
