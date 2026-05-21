@@ -1,4 +1,4 @@
-import { FileInfo, ParsedDirectory } from './types.js';
+import { FileInfo, ParsedDirectory, LatestZipInfo } from './types.js';
 
 const BASE_URL = 'https://nemweb.com.au';
 const CURRENT_DIR = `${BASE_URL}/Reports/CURRENT`;
@@ -62,52 +62,80 @@ function extractFileDatetime(fileName: string): Date | null {
 }
 
 /**
- * Get the latest file in a folder that is newer than the given timestamp.
+ * Download a zip file as raw bytes.
+ */
+export async function downloadZipBytes(
+    fileName: string,
+    folderName: string,
+): Promise<Uint8Array> {
+    const zipUrl = `${CURRENT_DIR}/${folderName}/${fileName}`;
+    const response = await fetch(zipUrl);
+
+    if (!response.ok) {
+    throw new Error(`Failed to download ${zipUrl}: ${response.status} ${response.statusText}`);
+    }
+
+    return new Uint8Array(await response.arrayBuffer());
+}
+
+/**
+ * Get the latest file in a folder that is newer than the given timestamp,
+ * and download its zip content.
  * Returns null if no file is newer than the timestamp.
  */
-export async function getLatestFileInfoSince(
+export async function getLatestZipInfoAndBytes(
     folderName: string,
     sinceMs: number | null = null,
-): Promise<FileInfo | null> {
+): Promise<(LatestZipInfo & { content: Uint8Array }) | null> {
     const url = `${CURRENT_DIR}/${folderName}`;
     const response = await fetch(url);
 
     if (!response.ok) {
-      return null;
+    return null;
     }
 
     const html = await response.text();
     const parsed = parseDirectoryListing(html, folderName);
 
     if (parsed.files.length === 0) {
-      return null;
+    return null;
     }
 
     // Files are sorted descending. Find first one newer than timestamp.
     for (const file of parsed.files) {
-      const fileDate = extractFileDatetime(file.name);
-      if (!fileDate) continue;
+    const fileDate = extractFileDatetime(file.name);
+    if (!fileDate) continue;
 
-      if (sinceMs === null) {
-        return file; // No filter, return latest
+    if (sinceMs === null) {
+        // No filter, download the latest
+       try {
+         const content = await downloadZipBytes(file.name, folderName);
+         return {
+           fileName: file.name,
+           date: fileDate,
+           size: file.size,
+           content,
+          };
+       } catch {
+         return null;
+        }
       }
 
-      if (fileDate.getTime() > sinceMs) {
-        return file; // Found a newer file
+    if (fileDate.getTime() > sinceMs) {
+        // Found a newer file, download it
+       try {
+         const content = await downloadZipBytes(file.name, folderName);
+         return {
+           fileName: file.name,
+           date: fileDate,
+           size: file.size,
+           content,
+          };
+       } catch {
+         return null;
+        }
       }
     }
 
     return null; // Nothing newer
-}
-
-export async function fetchDirectoryListing(folderName: string): Promise<ParsedDirectory> {
-    const url = `${CURRENT_DIR}/${folderName}`;
-    const response = await fetch(url);
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch ${url}: ${response.status} ${response.statusText}`);
-    }
-
-    const html = await response.text();
-    return parseDirectoryListing(html, folderName);
 }

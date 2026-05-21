@@ -1,11 +1,11 @@
 export {
-  ParsedDirectory,
-  FileInfo,
-  LatestFileResult,
-} from './types.js';
+    parseDirectoryListing,
+    getLatestZipInfoAndBytes,
+    downloadZipBytes,
+} from './nemweb.js';
 
 export {
-  parseDirectoryListing,
-  fetchDirectoryListing,
-  getLatestFileInfoSince,
-} from './nemweb.js';
+    ParsedDirectory,
+    FileInfo,
+    LatestZipInfo,
+} from './types.js';

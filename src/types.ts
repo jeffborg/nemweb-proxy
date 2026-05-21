@@ -9,8 +9,7 @@ export interface ParsedDirectory {
   files: FileInfo[];
 }
 
-export interface LatestFileResult {
-  folderName: string;
+export interface LatestZipInfo {
   fileName: string;
   date: Date;
   size: number;
