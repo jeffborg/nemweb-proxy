@@ -14,3 +14,8 @@ export interface LatestZipInfo {
   date: Date;
   size: number;
 }
+
+export interface FolderListing {
+  folder: string;
+  files: { name: string; date: string; size: number }[];
+}

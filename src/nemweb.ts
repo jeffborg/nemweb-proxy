@@ -1,4 +1,4 @@
-import { FileInfo, ParsedDirectory, LatestZipInfo } from './types.js';
+import { FileInfo, ParsedDirectory, LatestZipInfo, FolderListing } from './types.js';
 
 const BASE_URL = 'https://nemweb.com.au';
 const CURRENT_DIR = `${BASE_URL}/Reports/CURRENT`;
@@ -43,7 +43,7 @@ function parseDate(dateStr: string): Date | null {
  * Format: PUBLIC_<FOLDER>_<YYYYMMDDHHMM>_<checksum>.zip
  * Extracts the 8-digit date (YYYYMMDD) + 4-digit time (HHMM).
  */
-function extractFileDatetime(fileName: string): Date | null {
+export function extractFileDatetime(fileName: string): Date | null {
     const match = fileName.match(/_(\d{8})(\d{2})(\d{2})_/);
     if (!match) return null;
 
@@ -83,63 +83,80 @@ export async function downloadZipStream(
 }
 
 /**
- * Get the latest file in a folder that is newer than the given timestamp,
- * and return a stream of its zip content.
- * Returns null if no file is newer than the timestamp.
+ * Get a folder listing as JSON.
  */
-export async function getLatestZipStream(
+export async function getFolderListing(
     folderName: string,
-    sinceMs: number | null = null,
-): Promise<(LatestZipInfo & { stream: ReadableStream }) | null> {
+): Promise<FolderListing | null> {
     const url = `${CURRENT_DIR}/${folderName}`;
     const response = await fetch(url);
 
     if (!response.ok) {
-      return null;
-      }
+              return null;
+    }
 
     const html = await response.text();
     const parsed = parseDirectoryListing(html, folderName);
 
     if (parsed.files.length === 0) {
-      return null;
-      }
+              return null;
+    }
 
-    // Files are sorted descending. Find first one newer than timestamp.
-    for (const file of parsed.files) {
-      const fileDate = extractFileDatetime(file.name);
-      if (!fileDate) continue;
+    return {
+              folder: folderName,
+              files: parsed.files.map((f) => ({
+                  name: f.name,
+                  date: f.date.toISOString(),
+                  size: f.size,
+              })),
+    };
+}
 
-      if (sinceMs === null) {
-          // No filter, stream the latest
-          try {
+/**
+ * Stream a specific zip file by name from a folder.
+ */
+export async function getZipStream(
+    fileName: string,
+    folderName: string,
+): Promise<ReadableStream> {
+    return downloadZipStream(fileName, folderName);
+}
+
+/**
+ * Get the latest file in a folder and return a stream of its zip content.
+ * Returns null if no files exist.
+ */
+export async function getLatestZipOnly(
+    folderName: string,
+): Promise<(LatestZipInfo & { stream: ReadableStream }) | null> {
+    const url = `${CURRENT_DIR}/${folderName}`;
+    const response = await fetch(url);
+
+    if (!response.ok) {
+              return null;
+    }
+
+    const html = await response.text();
+    const parsed = parseDirectoryListing(html, folderName);
+
+    if (parsed.files.length === 0) {
+              return null;
+    }
+
+    // First file (sorted descending) is the latest
+    const file = parsed.files[0];
+    const fileDate = extractFileDatetime(file.name);
+    if (!fileDate) return null;
+
+    try {
               const stream = await downloadZipStream(file.name, folderName);
               return {
                   fileName: file.name,
                   date: fileDate,
                   size: file.size,
                   stream,
-                  };
-              } catch {
-                  return null;
-                  }
-              }
-
-      if (fileDate.getTime() > sinceMs) {
-          // Found a newer file, stream it
-          try {
-              const stream = await downloadZipStream(file.name, folderName);
-              return {
-                  fileName: file.name,
-                  date: fileDate,
-                  size: file.size,
-                  stream,
-                  };
-              } catch {
-                  return null;
-                  }
-              }
-          }
-
-    return null; // Nothing newer
+              };
+    } catch {
+              return null;
+    }
 }
