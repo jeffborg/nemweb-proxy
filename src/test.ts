@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * Test script: fetch latest PREDISPATCHFCST and show metadata
+ * Test script: verify latest file resolution and listing
  */
 import { getLatestZipOnly } from './nemweb.js';
 
 async function main() {
     console.log('Testing getLatestZipOnly...\n');
 
-    // Test 1: Get latest file
+     // Test 1: Get latest file (nemweb datetime pattern)
     console.log('=== Test 1: Latest PREDISPATCHFCST ===');
     try {
         const result = await getLatestZipOnly('PREDISPATCHFCST');
@@ -16,16 +16,16 @@ async function main() {
             console.log('Date:', result.date.toISOString());
             console.log('Size:', result.size);
             console.log('Type:', result.type);
-        } else {
+          } else {
             console.log('No files found.');
-        }
-    } catch (error) {
+          }
+       } catch (error) {
         console.error('Error:', error);
-    }
+       }
     console.log();
 
-    // Test 2: Market_Notice folder
-    console.log('=== Test 2: Latest Market_Notice ===');
+     // Test 2: Non-zip fallback
+    console.log('=== Test 2: Latest Market_Notice (non-zip) ===');
     try {
         const result = await getLatestZipOnly('Market_Notice');
         if (result) {
@@ -33,32 +33,36 @@ async function main() {
             console.log('Date:', result.date.toISOString());
             console.log('Size:', result.size);
             console.log('Type:', result.type);
-        } else {
+          } else {
             console.log('No files found.');
-        }
-    } catch (error) {
+          }
+       } catch (error) {
         console.error('Error:', error);
-    }
+       }
     console.log();
 
-    // Test 3: Check parsing includes all file types
+     // Test 3: parseDirectoryListing returns all types
     console.log('=== Test 3: parseDirectoryListing ===');
     try {
-        const { parseDirectoryListing } = await import('./nemweb.js');
+        const { parseDirectoryListing, extractFileDatetime } = await import('./nemweb.js');
         const url = 'https://nemweb.com.au/Reports/CURRENT/PREDISPATCHFCST';
         const resp = await fetch(url);
         if (resp.ok) {
             const html = await resp.text();
             const parsed = parseDirectoryListing(html, 'PREDISPATCHFCST');
-            console.log('Total files:', parsed.files.length);
-            if (parsed.files.length > 0) {
-                console.log('Latest file:', parsed.files[0].name);
-                console.log('File type:', parsed.files[0].type);
-            }
-        }
-    } catch (error) {
+            const dirs = parsed.items.filter(i => i.type === 'directory');
+            const files = parsed.items.filter(i => i.type !== 'directory');
+            console.log('Total items:', parsed.items.length);
+            console.log('Directories:', dirs.length);
+            console.log('Files:', files.length);
+            if (files.length > 0) {
+                console.log('Latest file:', files[0].name);
+                console.log('Has datetime:', extractFileDatetime(files[0].name) !== null);
+              }
+          }
+       } catch (error) {
         console.error('Error:', error);
-    }
+       }
     console.log();
 }
 

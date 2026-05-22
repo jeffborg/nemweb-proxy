@@ -21,7 +21,7 @@ function generateETag(fileName: string, size: number): string {
         const char = fileName.charCodeAt(i);
         hash = ((hash << 5) - hash) + char;
         hash = hash & hash;
-    }
+     }
     return `"${hash}-${size}"`;
 }
 
@@ -34,13 +34,13 @@ async function handleReportsRoot(): Promise<Response> {
         return new Response('Reports not found', {
             status: 404,
             headers: CORS_HEADERS,
-        });
-    }
+         });
+      }
 
     const html = await response.text();
-    const files: { name: string; date: string; size: number }[] = [];
+    const items: { name: string; date: string; size: number }[] = [];
 
-    // Parse <A HREF> entries, filter to non-zip (directories)
+      // Parse <A HREF> entries, filter to non-zip (directories)
     const dirRegex = /(\w+),\s+(\w+\s+\d+,\s+\d+\s+\d{2}:\d{2}\s+[AP]M)\s+(\d+)\s+<A\s+HREF="[^"]*\/([^"]+)"[^>]*>/gi;
     let match;
     while ((match = dirRegex.exec(html)) !== null) {
@@ -50,34 +50,35 @@ async function handleReportsRoot(): Promise<Response> {
         if (!name.endsWith('.zip')) {
             const date = parseDate(dateStr);
             if (date) {
-                files.push({ name, date: date.toISOString(), size });
-            }
-        }
-    }
+                items.push({ name, date: date.toISOString(), size });
+              }
+          }
+      }
 
-    files.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
     return new Response(
-        JSON.stringify({ reports: files }),
+        JSON.stringify({ reports: items }),
         {
             status: 200,
             headers: {
                 'Content-Type': 'application/json',
                 ...CORS_HEADERS,
-            },
-        },
-    );
+             },
+         },
+     );
 }
 
 function parseDate(dateStr: string): Date | null {
     try {
         const d = new Date(dateStr);
         return Number.isNaN(d.getTime()) ? null : d;
-    } catch {
+     } catch {
         return null;
-    }
+      }
 }
 
+/** Stream the latest file from a folder. */
 async function handleLatestZip(
     folderName: string,
     request: Request,
@@ -88,14 +89,14 @@ async function handleLatestZip(
         return new Response('No files found', {
             status: 404,
             headers: CORS_HEADERS,
-        });
-    }
+         });
+      }
 
     const etag = generateETag(result.fileName, result.size);
     const ifNoneMatch = request.headers.get('If-None-Match');
     const ifModifiedSince = request.headers.get('If-Modified-Since');
 
-    // Check If-None-Match
+      // Check If-None-Match
     if (ifNoneMatch && (ifNoneMatch === etag || ifNoneMatch === '*')) {
         return new Response('', {
             status: 304,
@@ -104,11 +105,11 @@ async function handleLatestZip(
                 'X-File-Name': result.fileName,
                 'X-File-Size': String(result.size),
                 ...CORS_HEADERS,
-            },
-        });
-    }
+             },
+         });
+      }
 
-    // Check If-Modified-Since
+      // Check If-Modified-Since
     if (ifModifiedSince) {
         const imsDate = new Date(ifModifiedSince);
         if (!isNaN(imsDate.getTime()) && result.date.getTime() <= imsDate.getTime()) {
@@ -116,11 +117,11 @@ async function handleLatestZip(
                 status: 304,
                 headers: {
                     'Last-Modified': result.date.toUTCString(),
-                    ...CORS_HEADERS,
-                },
-            });
-        }
-    }
+                     ...CORS_HEADERS,
+                 },
+             });
+         }
+      }
 
     try {
         const stream = await getFile(result.fileName, folderName);
@@ -137,39 +138,40 @@ async function handleLatestZip(
                 'X-File-Name': result.fileName,
                 'X-File-Date': result.date.toISOString(),
                 'X-File-Size': String(result.size),
-                ...CORS_HEADERS,
-            },
-        });
-    } catch {
+                 ...CORS_HEADERS,
+             },
+         });
+       } catch {
         return new Response('Failed to stream file', {
             status: 500,
             headers: CORS_HEADERS,
-        });
-    }
+         });
+      }
 }
 
+/** Stream a specific file by name. */
 async function handleSpecificFile(
     fileName: string,
     folderName: string,
     request: Request,
 ): Promise<Response> {
     try {
-        // Check if file exists in folder listing
+          // Check if file exists in folder listing
         const listing = await getFolderListing(folderName);
-        if (!listing || listing.files.length === 0) {
+        if (!listing || listing.items.length === 0) {
             return new Response('Folder not found', {
                 status: 404,
                 headers: CORS_HEADERS,
-            });
-        }
+              });
+          }
 
-        const fileInfo = listing.files.find((f: { name: string }) => f.name === fileName);
+        const fileInfo = listing.items.find((i: { name: string }) => i.name === fileName);
         if (!fileInfo) {
             return new Response('File not found', {
                 status: 404,
                 headers: CORS_HEADERS,
-            });
-        }
+              });
+          }
 
         const stream = await getFile(fileName, folderName);
         const fileDate = new Date(fileInfo.date);
@@ -177,18 +179,18 @@ async function handleSpecificFile(
         const ifNoneMatch = request.headers.get('If-None-Match');
         const ifModifiedSince = request.headers.get('If-Modified-Since');
 
-        // Check If-None-Match
+          // Check If-None-Match
         if (ifNoneMatch && (ifNoneMatch === etag || ifNoneMatch === '*')) {
             return new Response('', {
                 status: 304,
                 headers: {
                     'ETag': etag,
-                    ...CORS_HEADERS,
-                },
-            });
-        }
+                     ...CORS_HEADERS,
+                 },
+             });
+          }
 
-        // Check If-Modified-Since
+          // Check If-Modified-Since
         if (ifModifiedSince) {
             const imsDate = new Date(ifModifiedSince);
             if (!isNaN(imsDate.getTime()) && fileDate.getTime() <= imsDate.getTime()) {
@@ -196,11 +198,11 @@ async function handleSpecificFile(
                     status: 304,
                     headers: {
                         'Last-Modified': fileDate.toUTCString(),
-                        ...CORS_HEADERS,
-                    },
-                });
-            }
-        }
+                         ...CORS_HEADERS,
+                     },
+                 });
+             }
+          }
 
         return new Response(stream, {
             status: 200,
@@ -210,19 +212,20 @@ async function handleSpecificFile(
                 'Content-Length': String(fileInfo.size),
                 'Last-Modified': fileDate.toUTCString(),
                 'ETag': etag,
-                'X-File-Name': fileName,
-                'X-File-Size': String(fileInfo.size),
-                ...CORS_HEADERS,
-            },
-        });
-    } catch {
+                 'X-File-Name': fileName,
+                 'X-File-Size': String(fileInfo.size),
+                 ...CORS_HEADERS,
+             },
+         });
+       } catch {
         return new Response('Failed to stream file', {
             status: 500,
             headers: CORS_HEADERS,
-        });
-    }
+         });
+      }
 }
 
+/** Stream the latest file from a folder (entry point for /latest route). */
 async function handleLatestForFolder(
     folderName: string,
     request: Request,
@@ -230,135 +233,109 @@ async function handleLatestForFolder(
     return handleLatestZip(folderName, request);
 }
 
-async function handleFolderListing(
-    folderName: string,
-): Promise<Response> {
-    const listing = await getFolderListing(folderName);
-
-    if (!listing || listing.files.length === 0) {
-        return new Response('Folder not found or empty', {
-            status: 404,
-            headers: CORS_HEADERS,
-        });
-    }
+/** List folder contents as JSON (consolidated handler). */
+async function handleListing(folderName: string): Promise<Response> {
+    // For CURRENT, fetch from the special URL
+    let listing;
+    if (folderName === 'CURRENT') {
+        const url = `${BASE_URL}/Reports/CURRENT/`;
+        const response = await fetch(url);
+        if (!response.ok) {
+            return new Response('CURRENT directory not found', {
+                status: 404,
+                headers: CORS_HEADERS,
+              });
+          }
+        const html = await response.text();
+        const parsed = parseDirectoryListing(html, folderName);
+        if (parsed.items.length === 0) {
+            return new Response('CURRENT directory is empty', {
+                status: 404,
+                headers: CORS_HEADERS,
+              });
+          }
+        listing = {
+            folder: folderName,
+            items: parsed.items.map(i => ({
+                name: i.name,
+                date: i.date.toISOString(),
+                size: i.size,
+                type: i.type,
+              })),
+          };
+      } else {
+        listing = await getFolderListing(folderName);
+        if (!listing || listing.items.length === 0) {
+            return new Response('Folder not found or empty', {
+                status: 404,
+                headers: CORS_HEADERS,
+              });
+          }
+      }
 
     return new Response(
         JSON.stringify({
             folder: listing.folder,
-            files: listing.files,
-        }),
-        {
+            items: listing.items,
+          }),
+           {
             status: 200,
             headers: {
-                'Content-Type': 'application/json',
-                ...CORS_HEADERS,
-            },
-        },
-    );
-}
-
-async function handleCurrentListingTrailing(): Promise<Response> {
-    // Fetch the CURRENT directory listing (not a subfolder)
-    const url = `${BASE_URL}/Reports/CURRENT/`;
-    const response = await fetch(url);
-
-    if (!response.ok) {
-        return new Response('Current directory not found', {
-            status: 404,
-            headers: CORS_HEADERS,
-        });
-    }
-
-    const html = await response.text();
-    const parsed = parseDirectoryListing(html, 'CURRENT');
-
-    if (parsed.files.length === 0) {
-        return new Response('Current directory is empty', {
-            status: 404,
-            headers: CORS_HEADERS,
-        });
-    }
-
-    return new Response(
-        JSON.stringify({
-            folder: 'CURRENT',
-            files: parsed.files.map(f => ({
-                name: f.name,
-                date: f.date.toISOString(),
-                size: f.size,
-                type: f.type,
-            })),
-        }),
-        {
-            status: 200,
-            headers: {
-                'Content-Type': 'application/json',
-                ...CORS_HEADERS,
-            },
-        },
-    );
+                 'Content-Type': 'application/json',
+                 ...CORS_HEADERS,
+             },
+          },
+      );
 }
 
 export default {
     async fetch(request: Request): Promise<Response> {
-        // Handle CORS preflight
+          // Handle CORS preflight
         if (request.method === 'OPTIONS') {
             return new Response('', {
                 status: 204,
                 headers: CORS_HEADERS,
-            });
-        }
+              });
+          }
 
         const u = new URL(request.url);
         const pathname = u.pathname;
 
-        // Pattern A: /Reports/ — list subdirectories
+          // Pattern A: /Reports/ — list subdirectories
         if (pathname === '/Reports/' || pathname === '/Reports') {
             return await handleReportsRoot();
-        }
+          }
 
-        // Pattern B: /Reports/CURRENT (exact, no trailing slash) — list CURRENT folder
-        if (pathname === '/Reports/CURRENT') {
-            return await handleFolderListing('CURRENT');
-        }
+          // Pattern B: /Reports/CURRENT or /Reports/CURRENT/ — listing CURRENT
+        if (pathname === '/Reports/CURRENT/' || pathname === '/Reports/CURRENT') {
+            return await handleListing('CURRENT');
+          }
 
-        // Pattern C: /Reports/CURRENT/ (trailing slash) — list files in CURRENT
-        if (pathname.match(/^\/Reports\/CURRENT\//)) {
-            return await handleCurrentListingTrailing();
-        }
+          // Pattern C: /Reports/CURRENT/FolderName or /Reports/CURRENT/FolderName/ — listing
+        const matchRoot = pathname.match(/^\/Reports\/CURRENT\/([^\/]+)\/?$/);
+        if (matchRoot) {
+            const folderName = matchRoot[1];
+            return await handleListing(folderName);
+          }
 
-        // Pattern D: /Reports/CURRENT/FolderName (no trailing slash) — JSON listing
-        const matchD = pathname.match(/^\/Reports\/CURRENT\/([^\/]+)\/?$/);
-        if (matchD) {
-            const folderName = matchD[1];
-            return await handleFolderListing(folderName);
-        }
-
-        // Pattern E: /Reports/CURRENT/FolderName/latest — stream latest
-        const matchE = pathname.match(/^\/Reports\/CURRENT\/([^\/]+)\/latest\/?$/);
-        if (matchE) {
-            const folderName = matchE[1];
+          // Pattern D: /Reports/CURRENT/FolderName/latest — stream latest
+        const matchLatest = pathname.match(/^\/Reports\/CURRENT\/([^\/]+)\/latest\/?$/);
+        if (matchLatest) {
+            const folderName = matchLatest[1];
             return await handleLatestForFolder(folderName, request);
-        }
+          }
 
-        // Pattern F: /Reports/CURRENT/FolderName/ (trailing slash) — list that folder
-        const matchF = pathname.match(/^\/Reports\/CURRENT\/([^\/]+)\/$/);
-        if (matchF) {
-            const folderName = matchF[1];
-            return await handleFolderListing(folderName);
-        }
-
-        // Pattern G: /Reports/CURRENT/FolderName/FileName — stream specific file
-        const matchG = pathname.match(/^\/Reports\/CURRENT\/([^\/]+)\/([^\/]+)$/);
-        if (matchG) {
-            const folderName = matchG[1];
-            const fileName = matchG[2];
+          // Pattern E: /Reports/CURRENT/FolderName/FileName — stream specific file
+        const matchFile = pathname.match(/^\/Reports\/CURRENT\/([^\/]+)\/([^\/]+)$/);
+        if (matchFile) {
+            const folderName = matchFile[1];
+            const fileName = matchFile[2];
             return await handleSpecificFile(fileName, folderName, request);
-        }
+          }
 
         return new Response('Not Found', {
             status: 404,
             headers: CORS_HEADERS,
-        });
-    },
+          });
+      },
 };

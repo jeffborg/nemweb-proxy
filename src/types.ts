@@ -1,29 +1,29 @@
-export interface FileInfo {
-  name: string;
-  date: Date;
-  size: number;
-  type: 'zip' | 'file';
+export interface ListItem {
+    name: string;
+    date: Date;
+    size: number;
+    type: 'zip' | 'file' | 'directory';
 }
 
 export interface ParsedDirectory {
-  name: string;
-  files: FileInfo[];
+    name: string;
+    items: ListItem[];
 }
 
 export interface LatestZip {
-  fileName: string;
-  date: Date;
-  size: number;
-  type: 'zip' | 'file';
+    fileName: string;
+    date: Date;
+    size: number;
+    type: 'zip' | 'file';
 }
 
 export interface LatestZipInfo {
-  fileName: string;
-  date: Date;
-  size: number;
+    fileName: string;
+    date: Date;
+    size: number;
 }
 
 export interface FolderListing {
-  folder: string;
-  files: { name: string; date: string; size: number; type: string }[];
+    folder: string;
+    items: { name: string; date: string; size: number; type: string }[];
 }

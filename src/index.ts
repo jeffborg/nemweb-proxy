@@ -7,7 +7,7 @@ export {
 
 export {
     ParsedDirectory,
-    FileInfo,
+    ListItem,
     LatestZip,
     LatestZipInfo,
     FolderListing,

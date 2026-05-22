@@ -12,7 +12,7 @@ The worker fetches directory listings via HTTP, parses the HTML to extract filen
 
 Deployed as a Cloudflare Worker. All routes are prefixed with `/Reports/`.
 
-### List Reports directories
+### List report directories
 
 ```
 GET /Reports/
@@ -22,9 +22,9 @@ Returns a JSON array of available report directories:
 
 ```json
 {
-  "reports": [
-    { "name": "CURRENT", "date": "2026-05-20T23:04:00.000Z", "size": 1234 }
-  ]
+   "reports": [
+     { "name": "CURRENT", "date": "2026-05-20T23:04:00.000Z", "size": 1234 }
+   ]
 }
 ```
 
@@ -32,25 +32,33 @@ Returns a JSON array of available report directories:
 
 ```
 GET /Reports/CURRENT/<FolderName>
+GET /Reports/CURRENT/<FolderName>/
 ```
 
-Returns a JSON array of files in the folder:
+Returns a JSON array of items in the folder (files and/or subdirectories):
 
 ```json
 {
-  "folder": "PREDISPATCHFCST",
-  "files": [
-    {
-      "name": "PUBLIC_PREDISPATCHFCST_202605211400_0000000518700246.zip",
-      "date": "2026-05-21T14:00:00.000Z",
-      "size": 587997,
-      "type": "zip"
-    }
-  ]
+   "folder": "PREDISPATCHFCST",
+   "items": [
+     {
+       "name": "PUBLIC_PREDISPATCHFCST_202605211400_0000000518700246.zip",
+       "date": "2026-05-21T14:00:00.000Z",
+       "size": 587997,
+       "type": "zip"
+     },
+     {
+       "name": "SUBFOLDER",
+       "date": "2026-05-20T10:00:00.000Z",
+       "size": 0,
+       "type": "directory"
+     }
+   ]
 }
 ```
 
-Also supports trailing slash: `/Reports/CURRENT/<FolderName>/`
+Items are ordered: directories first, then files sorted by date descending.
+Both trailing slash and no-slash variants are supported.
 
 ### Get latest file
 
@@ -63,9 +71,9 @@ Streams the latest file from the folder. Supports conditional requests:
 - `If-Modified-Since` — returns `304 Not Modified` if the file hasn't changed
 - `If-None-Match` — returns `304 Not Modified` if the ETag matches
 
-Returns the file content with `application/zip` or `application/octet-stream` content type.
-
 The `latest` endpoint prioritizes files matching the nemweb datetime naming pattern (`<PREFIX>_<FOLDER>_<YYYYMMDDHHMM>_<CHECKSUM>.zip`), falling back to the most recent file by timestamp if none match.
+
+Returns file content with `application/zip` or `application/octet-stream` content type.
 
 ### Get specific file
 
@@ -104,11 +112,11 @@ Run `npm run dev` and visit:
 ## Project Structure
 
 ```
-src/worker.ts           ← Cloudflare Worker entry point (routing, CORS, caching)
-src/nemweb.ts           ← Core library (HTML parsing, file streaming, folder listing)
-src/types.ts            ← Interface definitions
-src/test.ts             ← Integration tests against live nemweb.com.au
-src/index.ts            ← Library exports
+src/worker.ts          ← Cloudflare Worker fetch() — URL routing, CORS, caching
+src/nemweb.ts          ← Core library — HTML parsing, file streaming, listing
+src/types.ts           ← Interface definitions
+src/test.ts            ← Integration tests against live nemweb.com.au
+src/index.ts           ← Library exports
 ```
 
 ## Data Format

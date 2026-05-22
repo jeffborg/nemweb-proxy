@@ -1,4 +1,4 @@
-import { FileInfo, ParsedDirectory, LatestZip, FolderListing } from './types.js';
+import { ListItem, ParsedDirectory, LatestZip, FolderListing } from './types.js';
 
 const BASE_URL = 'https://nemweb.com.au';
 const CURRENT_DIR = `${BASE_URL}/Reports/CURRENT`;
@@ -6,46 +6,55 @@ const CURRENT_DIR = `${BASE_URL}/Reports/CURRENT`;
 /**
  * Parse the HTML directory listing from nemweb.
  * Format: "Day, Month Date, Year HH:MM AM/PM <size> <A HREF=\"...\">filename</A>"
- * Returns all files (zip and non-zip) with a type discriminator.
+ * Returns all items (zip files, regular files, and subdirectories).
+ * Directories are indicated by a trailing '/' in the name and type 'directory'.
  */
 export function parseDirectoryListing(html: string, folderName: string): ParsedDirectory {
-    const files: ParsedDirectory['files'] = [];
+    const items: ListItem[] = [];
 
-    // Match: ...>FILENAME.ZIP" or ...>FILENAME
     const fileRegex = /(\w+),\s+(\w+\s+\d+,\s+\d+\s+\d{2}:\d{2}\s+[AP]M)\s+(\d+)\s+<A\s+HREF="[^"]*\/([^"]+)"[^>]*>/gi;
     let match;
 
     while ((match = fileRegex.exec(html)) !== null) {
         const dateStr = match[2].trim();
         const size = parseInt(match[3], 10);
-        const fileName = match[4];
+        let rawName = match[4];
         const date = parseDate(dateStr);
 
-        if (date && fileName) {
-            const ext = fileName.split('.').pop()?.toLowerCase();
-            const type = ext === 'zip' ? 'zip' as const : 'file' as const;
-            files.push({ name: fileName, date, size, type });
-        }
-    }
+        if (date && rawName) {
+             // Directories end with '/' in the HTML HREF
+            const isDir = rawName.endsWith('/');
+            if (isDir) {
+                rawName = rawName.slice(0, -1); // strip trailing slash for display
+                items.push({ name: rawName, date, size, type: 'directory' as const });
+              } else {
+                const ext = rawName.split('.').pop()?.toLowerCase();
+                const type = ext === 'zip' ? 'zip' as const : 'file' as const;
+                items.push({ name: rawName, date, size, type });
+              }
+          }
+      }
 
-    files.sort((a, b) => b.date.getTime() - a.date.getTime());
+     // Directories first, then files sorted by date descending
+    const dirs = items.filter(i => i.type === 'directory');
+    const files = items.filter(i => i.type !== 'directory').sort((a, b) => b.date.getTime() - a.date.getTime());
 
-    return { name: folderName, files };
+    return { name: folderName, items: [...dirs, ...files] };
 }
 
 function parseDate(dateStr: string): Date | null {
     try {
         const d = new Date(dateStr);
         return Number.isNaN(d.getTime()) ? null : d;
-    } catch {
+      } catch {
         return null;
-    }
+       }
 }
 
 /**
  * Parse the datetime embedded in a nemweb filename.
  * Format: PUBLIC_<FOLDER>_<YYYYMMDDHHMM>_<checksum>.zip
- * Extracts the 8-digit date (YYYYMMDD) + 4-digit time (HHMM).
+ * Returns null for non-nemweb files or directories.
  */
 export function extractFileDatetime(fileName: string): Date | null {
     const match = fileName.match(/_(\d{8})(\d{2})(\d{2})_/);
@@ -60,9 +69,9 @@ export function extractFileDatetime(fileName: string): Date | null {
 
     try {
         return new Date(year, month, day, hour, minute);
-    } catch {
+      } catch {
         return null;
-    }
+      }
 }
 
 /**
@@ -77,11 +86,11 @@ export async function downloadAnyStream(
 
     if (!response.ok) {
         throw new Error(`Failed to download ${fileUrl}: ${response.status} ${response.statusText}`);
-    }
+      }
 
     if (!response.body) {
         throw new Error('No response body');
-    }
+      }
 
     return response.body as ReadableStream;
 }
@@ -109,29 +118,33 @@ export async function getLatestZipOnly(
 
     if (!response.ok) {
         return null;
-    }
+      }
 
     const html = await response.text();
     const parsed = parseDirectoryListing(html, folderName);
 
-    if (parsed.files.length === 0) {
+    if (parsed.items.length === 0) {
         return null;
-    }
+      }
 
-    // Try to find a file matching the expected nemweb naming pattern
-    const matchIdx = parsed.files.findIndex(f => extractFileDatetime(f.name) !== null);
+     // Find first file (not directory) matching the nemweb datetime pattern
+    const matchIdx = parsed.items.findIndex(
+        f => f.type !== 'directory' && extractFileDatetime(f.name) !== null
+    );
 
     if (matchIdx === -1) {
-        // No files match the pattern — fall back to the first file
-        const file = parsed.files[0];
-        return { fileName: file.name, date: file.date, size: file.size, type: file.type };
-    }
+         // No files match the pattern — fall back to first file by timestamp
+        const file = parsed.items.find(f => f.type === 'zip' || f.type === 'file');
+        if (!file) return null;
+        return { fileName: file.name, date: file.date, size: file.size, type: file.type as 'zip' | 'file' };
+      }
 
-    const matchFile = parsed.files[matchIdx];
-    const fileDate = extractFileDatetime(matchFile.name);
+    const matchItem = parsed.items[matchIdx];
+    const fileDate = extractFileDatetime(matchItem.name);
     if (!fileDate) return null;
+    if (matchItem.type === 'directory') return null;
 
-    return { fileName: matchFile.name, date: fileDate, size: matchFile.size, type: matchFile.type };
+    return { fileName: matchItem.name, date: fileDate, size: matchItem.size, type: matchItem.type };
 }
 
 /**
@@ -145,22 +158,22 @@ export async function getFolderListing(
 
     if (!response.ok) {
         return null;
-    }
+      }
 
     const html = await response.text();
     const parsed = parseDirectoryListing(html, folderName);
 
-    if (parsed.files.length === 0) {
+    if (parsed.items.length === 0) {
         return null;
-    }
+      }
 
     return {
         folder: folderName,
-        files: parsed.files.map((f) => ({
-            name: f.name,
-            date: f.date.toISOString(),
-            size: f.size,
-            type: f.type,
-        })),
-    };
+        items: parsed.items.map((i) => ({
+            name: i.name,
+            date: i.date.toISOString(),
+            size: i.size,
+            type: i.type,
+         })),
+      };
 }
