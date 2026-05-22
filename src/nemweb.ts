@@ -31,9 +31,11 @@ export function parseDirectoryListing(html: string, folderName: string): ParsedD
                 const cleanName = fileName.endsWith('/') ? fileName.slice(0, -1) : fileName;
                 items.push({ name: cleanName, date, size: 0, type: 'directory' as const });
                  } else {
-                const ext = fileName.split('.').pop()?.toLowerCase();
-                const type = ext === 'zip' ? 'zip' as const : 'file' as const;
-                items.push({ name: fileName, date, size: 0, type });
+               // Files have numeric size in bytes
+               const size = parseInt(dirMarker, 10);
+               const ext = fileName.split('.').pop()?.toLowerCase();
+               const type = ext === 'zip' ? 'zip' as const : 'file' as const;
+               items.push({ name: fileName, date, size: Number.isNaN(size) ? 0 : size, type });
                 }
             }
         }
