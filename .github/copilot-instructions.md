@@ -1,4 +1,4 @@
-# aemo-tool — Copilot Instructions
+# nemweb-proxy — Copilot Instructions
 
 ## Project Overview
 

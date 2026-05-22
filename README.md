@@ -1,4 +1,4 @@
-# aemo-tool
+# nemweb-proxy
 
 Cloudflare Worker and TypeScript library for fetching and streaming NEMWeb data files from AEMO (Australian Energy Market Operator).
 

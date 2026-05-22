@@ -1,7 +1,7 @@
 {
-  "name": "aemo_tool",
+  "name": "nemweb-proxy",
   "version": "1.0.0",
-  "description": "AEMO NEMWeb data fetcher and parser",
+  "description": "Lightweight proxy for NEMWeb AEMO data",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "scripts": {
