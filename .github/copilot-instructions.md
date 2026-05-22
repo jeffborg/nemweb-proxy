@@ -16,83 +16,84 @@ Cloudflare Worker + TypeScript library for streaming NEMWeb data files from AEMO
 ## Architecture
 
 ```
-src/worker.ts         ← Cloudflare Worker fetch() — URL routing, CORS, conditional caching
-src/nemweb.ts         ← Core library — HTML directory parsing, file streaming, listing
-src/types.ts          ← Interfaces: ListItem, ParsedDirectory, LatestZip, FolderListing
-src/index.ts          ← Public exports
-src/test.ts           ← Integration tests (tsx)
+src/worker.ts           ← Cloudflare Worker fetch() — URL routing, CORS, conditional caching
+src/nemweb.ts           ← Core library — HTML directory parsing, file streaming, listing
+src/types.ts            ← Interfaces: ListItem, ParsedDirectory, LatestZip, FolderListing
+src/index.ts            ← Public exports
+src/test.ts             ← Integration tests (tsx)
 ```
 
 ## Routing (worker.ts)
 
-All routes under `/Reports/`. Routes are matched in order:
+All routes under `/Reports/`. The API is generic — any folder path works.
 
 | Pattern | Handler |
 |---------|---------|
-| `/Reports/` or `/Reports` | List report subdirectories (JSON) |
-| `/Reports/CURRENT` or `/Reports/CURRENT/` | **Consolidated**: List CURRENT folder (JSON) |
-| `/Reports/CURRENT/FolderName` or `/Reports/CURRENT/FolderName/` | **Consolidated**: List folder (JSON) |
-| `/Reports/CURRENT/FolderName/latest` | Stream latest file (with conditional caching) |
-| `/Reports/CURRENT/FolderName/FileName` | Stream specific file (any type) |
+| `/Reports/` or `/Reports` | List subdirectories under /Reports/ |
+| `/Reports/FOLDER` | List folder contents (JSON) |
+| `/Reports/FOLDER/NAME` | Probe: HTML → folder listing, else → stream file |
+| `/Reports/FOLDER/latest` | Stream latest file (with conditional caching) |
 
 ### Routing details
 
-- **Single handler** `handleListing(folderName)` for both `/Reports/CURRENT/Folder` and `/Reports/CURRENT/Folder/`
-- Uses a single regex: `^/Reports/CURRENT/([^/]+)/?$` with trailing-slash opt-out
-- **/latest** route is matched before generic file route to avoid conflicts
-- `CURRENT` folder is special — it fetches from `/Reports/CURRENT/` URL
+- **2-part ambiguity**: `/Reports/FOLDER/NAME` could be a file or subfolder
+- `probeContentType()` does a `HEAD` request to nemweb.com.au to check MIME type
+- `text/html` → parse as folder listing via `handleListing()`
+- anything else → stream directly via `streamURL()`
+- `latest` route matched before generic 2-part route
+- All paths validated to start with `/Reports` — everything else returns 404
 
 ## Response Format
 
-### Folder listing (`GET /Reports/CURRENT/FolderName`)
+### Folder listing
 
 ```json
 {
-    "folder": "FolderName",
-    "items": [
-        { "name": "file.zip", "type": "zip", "date": "...", "size": 123 },
-        { "name": "SUBFOLDER", "type": "directory", "date": "...", "size": 0 }
-    ]
+      "folder": "FolderName",
+      "items": [
+          { "name": "file.zip", "type": "zip", "date": "...", "size": 123 },
+          { "name": "SUBFOLDER", "type": "directory", "date": "...", "size": 0 }
+      ]
 }
 ```
 
 Items include both files and directories. Directories have `type: "directory"`. Files are `type: "zip"` or `type: "file"`.
 Directories are listed first, then files sorted by date descending.
 
-### Latest file (`GET /Reports/CURRENT/FolderName/latest`)
+### Latest file
 
 Streams the file with `Content-Type: application/zip` or `application/octet-stream`.
 Supports `If-Modified-Since` and `If-None-Match` → `304 Not Modified`.
 
-### Specific file (`GET /Reports/CURRENT/FolderName/FileName`)
+### Specific file
 
-Streams any file by name. Same conditional caching support.
+Streams any file by name, proxied directly from nemweb.com.au. Same conditional caching support.
 
 ## Key Conventions
 
-- **All files streamed** via `response.body` as `ReadableStream` — never loaded into memory
-- **Directory listings** parsed from nemweb.com.au HTML responses (not JSON APIs)
-- **`getLatestZipOnly`** finds files matching `<YYYYMMDDHHMM>` pattern first, falls back to first file by timestamp
+- **Files proxied** directly from nemweb.com.au — `streamURL()` forwards the response body
+- **Directory listings** parsed from nemweb.com.au HTML responses
+- **Probe for ambiguity**: 2-part paths use HEAD request to decide folder vs file
 - **All responses include CORS headers** — `Access-Control-Allow-Origin: *`
 - **Conditional caching** via ETag + `If-Modified-Since` / `If-None-Match` → `304`
-- **Unified `items` field** — folder responses include both directories and files, each tagged with `type`
+- **All timestamps are AEST (+10:00)** — dates parsed with `+1000` suffix
 
 ## nemweb.ts Core Functions
 
-- `parseDirectoryListing(html, folderName)` → `ParsedDirectory` — parses all item types (zip, file, directory)
-- `extractFileDatetime(fileName)` → `Date \| null` — extracts datetime from nemweb naming pattern
+- `parseDirectoryListing(html, folderName)` → `ParsedDirectory` — parses all item types
+- `extractFileDatetime(fileName)` → `Date | null` — extracts datetime from nemweb naming pattern
 - `downloadAnyStream(fileName, folderName)` → `ReadableStream` — streams any file
 - `getFile(fileName, folderName)` → `ReadableStream` — public stream endpoint
-- `getLatestZipOnly(folderName)` → `LatestZip \| null` — latest matching file (+ fallback)
-- `getFolderListing(folderName)` → `FolderListing \| null` — JSON listing for a folder
+- `getLatestZipOnly(folderName)` → `LatestZip | null` — latest matching file (+ fallback)
+- `getFolderListing(folderName)` → `FolderListing | null` — JSON listing for a folder
 
 ## Type Definitions (types.ts)
 
 ```ts
-ListItem        { name, date, size, type: 'zip'|'file'|'directory' }
+ListItem     { name, date, size, type: 'zip'|'file'|'directory' }
 ParsedDirectory { name, items: ListItem[] }
-LatestZip       { fileName, date, size, type: 'zip'|'file' }
-FolderListing   { folder, items: { name, date, size, type }[] }
+LatestZip    { fileName, date, size, type: 'zip'|'file' }
+FolderListing { folder, items: { name, date, size, type }[] }
 ```
 
 ## Testing

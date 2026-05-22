@@ -1,7 +1,6 @@
 import { ListItem, ParsedDirectory, LatestZip, FolderListing } from './types.js';
 
 const BASE_URL = 'https://nemweb.com.au';
-const CURRENT_DIR = `${BASE_URL}/Reports/CURRENT`;
 
 /**
  * Parse the HTML directory listing from nemweb.
@@ -46,12 +45,14 @@ export function parseDirectoryListing(html: string, folderName: string): ParsedD
     return { name: folderName, items: [...dirs, ...files] };
 }
 
+/** Parse a date string as AEST (+10:00) and return a Date object. */
 function parseDate(dateStr: string): Date | null {
-    try {
-        const d = new Date(dateStr);
-        return Number.isNaN(d.getTime()) ? null : d;
-     } catch {
-        return null;
+          try {
+              // nemweb dates are always in AEST (+10:00)
+              const d = new Date(dateStr + ' +1000');
+              return Number.isNaN(d.getTime()) ? null : d;
+          } catch {
+              return null;
           }
 }
 
@@ -82,10 +83,12 @@ export function extractFileDatetime(fileName: string): Date | null {
  * Download any file and return its body as a ReadableStream.
  */
 export async function downloadAnyStream(
-    fileName: string,
-    folderName: string,
+       folderName: string,
+       fileName: string,
 ): Promise<ReadableStream> {
-    const fileUrl = `${CURRENT_DIR}/${folderName}/${fileName}`;
+       const fileUrl = folderName
+        ? `${BASE_URL}/Reports/${folderName}/${fileName}`
+        : `${BASE_URL}/Reports/${fileName}`;
     const response = await fetch(fileUrl);
 
     if (!response.ok) {
@@ -103,10 +106,10 @@ export async function downloadAnyStream(
  * Stream a specific file by name from a folder.
  */
 export async function getFile(
-    fileName: string,
     folderName: string,
+    fileName: string,
 ): Promise<ReadableStream> {
-    return downloadAnyStream(fileName, folderName);
+    return downloadAnyStream(folderName, fileName);
 }
 
 /**
@@ -117,7 +120,7 @@ export async function getFile(
 export async function getLatestZipOnly(
     folderName: string,
 ): Promise<LatestZip | null> {
-    const url = `${CURRENT_DIR}/${folderName}`;
+       const url = `${BASE_URL}/Reports/${folderName}`;
     const response = await fetch(url);
 
     if (!response.ok) {
@@ -131,13 +134,13 @@ export async function getLatestZipOnly(
         return null;
        }
 
-         // Find first file (not directory) matching the nemweb datetime pattern
+      // Find first file (not directory) matching the nemweb datetime pattern
     const matchIdx = parsed.items.findIndex(
         f => f.type !== 'directory' && extractFileDatetime(f.name) !== null
       );
 
     if (matchIdx === -1) {
-            // No files match the pattern — fall back to first file by timestamp
+             // No files match the pattern — fall back to first file by timestamp
         const file = parsed.items.find(f => f.type === 'zip' || f.type === 'file');
         if (!file) return null;
         return { fileName: file.name, date: file.date, size: file.size, type: file.type as 'zip' | 'file' };
@@ -153,36 +156,35 @@ export async function getLatestZipOnly(
 
 /**
  * Get a folder listing as JSON.
- * The CURRENT folder uses the base URL (https://nemweb.com.au/Reports/CURRENT/),
- * all other folders use the subfolder URL.
+ * Works for any folder under /Reports/:
+ *   /Reports/CURRENT/ -> BASE_URL/Reports/CURRENT/
+ *   /Reports/CURRENT/FOLDER/ -> BASE_URL/Reports/CURRENT/FOLDER/
  */
 export async function getFolderListing(
-    folderName: string,
+       folderName: string,
 ): Promise<FolderListing | null> {
-    const url = folderName === 'CURRENT'
-          ? `${CURRENT_DIR}/`
-          : `${CURRENT_DIR}/${folderName}`;
+       const url = `${BASE_URL}/Reports/${folderName}`;
 
-    const response = await fetch(url);
+       const response = await fetch(url);
 
-    if (!response.ok) {
-        return null;
+       if (!response.ok) {
+           return null;
        }
 
-    const html = await response.text();
-    const parsed = parseDirectoryListing(html, folderName);
+       const html = await response.text();
+       const parsed = parseDirectoryListing(html, folderName);
 
-    if (parsed.items.length === 0) {
-        return null;
+       if (parsed.items.length === 0) {
+           return null;
        }
 
-    return {
-        folder: folderName,
-        items: parsed.items.map((i) => ({
-            name: i.name,
-            date: i.date.toISOString(),
-            size: i.size,
-            type: i.type,
+       return {
+           folder: folderName,
+           items: parsed.items.map((i) => ({
+           name: i.name,
+           date: i.date.toISOString(),
+           size: i.size,
+           type: i.type,
          })),
          };
 }

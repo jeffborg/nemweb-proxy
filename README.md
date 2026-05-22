@@ -4,13 +4,13 @@ Cloudflare Worker and TypeScript library for fetching and streaming NEMWeb data 
 
 ## Overview
 
-This project provides a programmatic interface to [nemweb.com.au](https://nemweb.com.au/Reports/CURRENT), which serves NEMWeb market data as a web server directory listing of zip files (and other formats) containing CSV data.
+This project provides a programmatic interface to [nemweb.com.au](https://nemweb.com.au/Reports), which serves NEMWeb market data as a web server directory listing of zip files (and other formats) containing CSV data.
 
 The worker fetches directory listings via HTTP, parses the HTML to extract filenames and timestamps, and streams files directly to clients — no in-memory buffering. It supports conditional HTTP caching with ETags and `If-Modified-Since` headers.
 
 ## API
 
-Deployed as a Cloudflare Worker. All routes are prefixed with `/Reports/`.
+All routes are prefixed with `/Reports/`. The API is generic — any folder path works.
 
 ### List report directories
 
@@ -18,52 +18,65 @@ Deployed as a Cloudflare Worker. All routes are prefixed with `/Reports/`.
 GET /Reports/
 ```
 
-Returns a JSON array of available report directories:
+Returns a JSON listing of subdirectories under `/Reports/`:
 
 ```json
 {
-   "reports": [
-     { "name": "CURRENT", "date": "2026-05-20T23:04:00.000Z", "size": 1234 }
-   ]
+       "folder": "",
+       "items": [
+           { "name": "CURRENT", "date": "2026-05-21T00:00:00.000Z", "size": 0, "type": "directory" },
+           { "name": "ARCHIVE", "date": "2026-01-15T00:00:00.000Z", "size": 0, "type": "directory" }
+       ]
 }
 ```
 
 ### List folder contents
 
 ```
-GET /Reports/CURRENT/<FolderName>
-GET /Reports/CURRENT/<FolderName>/
+GET /Reports/<FolderName>
 ```
 
-Returns a JSON array of items in the folder (files and/or subdirectories):
+Returns a JSON listing of items (files and/or subdirectories):
 
 ```json
 {
-   "folder": "PREDISPATCHFCST",
-   "items": [
-     {
-       "name": "PUBLIC_PREDISPATCHFCST_202605211400_0000000518700246.zip",
-       "date": "2026-05-21T14:00:00.000Z",
-       "size": 587997,
-       "type": "zip"
-     },
-     {
-       "name": "SUBFOLDER",
-       "date": "2026-05-20T10:00:00.000Z",
-       "size": 0,
-       "type": "directory"
-     }
-   ]
+       "folder": "PREDISPATCHFCST",
+       "items": [
+           {
+               "name": "PUBLIC_PREDISPATCHFCST_202605211400_0000000518700246.zip",
+               "date": "2026-05-21T14:00:00.000Z",
+               "size": 587997,
+               "type": "zip"
+           },
+           {
+               "name": "SUBFOLDER",
+               "date": "2026-05-20T10:00:00.000Z",
+               "size": 0,
+               "type": "directory"
+           }
+       ]
 }
 ```
 
 Items are ordered: directories first, then files sorted by date descending.
 Both trailing slash and no-slash variants are supported.
 
+Nested paths are supported (e.g., `/Reports/ARCHIVE/PREDISPATCHFCST/`).
+
+### Ambiguous paths (file or folder)
+
+```
+GET /Reports/<FolderName>/<Name>
+```
+
+The worker probes the nemweb URL with a `HEAD` request:
+- **HTML response** → returns a folder listing (JSON)
+- **Other content** → streams the file directly
+
 ### Get latest file
 
 ```
-GET /Reports/CURRENT/<FolderName>/latest
+GET /Reports/<FolderName>/latest
 ```
 
 Streams the latest file from the folder. Supports conditional requests:
@@ -73,17 +86,11 @@ Streams the latest file from the folder. Supports conditional requests:
 
 The `latest` endpoint prioritizes files matching the nemweb datetime naming pattern (`<PREFIX>_<FOLDER>_<YYYYMMDDHHMM>_<CHECKSUM>.zip`), falling back to the most recent file by timestamp if none match.
 
-Returns file content with `application/zip` or `application/octet-stream` content type.
+### CORS
 
-### Get specific file
+All responses include `Access-Control-Allow-Origin: *`. Preflight `OPTIONS` requests are supported.
 
-```
-GET /Reports/CURRENT/<FolderName>/<filename>
-```
-
-Streams any file by name. Supports the same conditional headers as `/latest`.
-
-### Local Development
+## Local Development
 
 ```bash
 # Install dependencies
@@ -104,7 +111,7 @@ npm test
 
 Run `npm run dev` and visit:
 - `http://localhost:8787/Reports/` — list report directories
-- `http://localhost:8787/Reports/CURRENT/` — list files in CURRENT
+- `http://localhost:8787/Reports/CURRENT/` — list CURRENT folder
 - `http://localhost:8787/Reports/CURRENT/PREDISPATCHFCST/` — list PREDISPATCHFCST folder
 - `http://localhost:8787/Reports/CURRENT/PREDISPATCHFCST/latest` — stream latest zip
 - `http://localhost:8787/Reports/CURRENT/PREDISPATCHFCST/<filename>` — stream specific file
@@ -112,11 +119,11 @@ Run `npm run dev` and visit:
 ## Project Structure
 
 ```
-src/worker.ts          ← Cloudflare Worker fetch() — URL routing, CORS, caching
-src/nemweb.ts          ← Core library — HTML parsing, file streaming, listing
-src/types.ts           ← Interface definitions
-src/test.ts            ← Integration tests against live nemweb.com.au
-src/index.ts           ← Library exports
+src/worker.ts            ← Cloudflare Worker fetch() — URL routing, CORS, conditional caching
+src/nemweb.ts            ← Core library — HTML directory parsing, file streaming, listing
+src/types.ts             ← Interface definitions
+src/test.ts              ← Integration tests against live nemweb.com.au
+src/index.ts             ← Library exports
 ```
 
 ## Data Format

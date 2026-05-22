@@ -10,7 +10,7 @@ async function main() {
     // Test 1: Get latest file (nemweb datetime pattern)
     console.log('=== Test 1: Latest PREDISPATCHFCST ===');
     try {
-        const result = await getLatestZipOnly('PREDISPATCHFCST');
+        const result = await getLatestZipOnly('CURRENT/PREDISPATCHFCST');
         if (result) {
             console.log('File:', result.fileName);
             console.log('Date:', result.date.toISOString());
@@ -27,7 +27,7 @@ async function main() {
     // Test 2: Non-zip fallback
     console.log('=== Test 2: Latest Market_Notice (non-zip) ===');
     try {
-        const result = await getLatestZipOnly('Market_Notice');
+        const result = await getLatestZipOnly('CURRENT/Market_Notice');
         if (result) {
             console.log('File:', result.fileName);
             console.log('Date:', result.date.toISOString());
