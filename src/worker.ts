@@ -13,10 +13,29 @@ const CORS_HEADERS: Record<string, string> = {
        'Access-Control-Max-Age': '86400',
 };
 
-/** Add CORS to a Headers object and return it. */
+/** Add CORS to an existing Headers object. */
 function withCors(headers: Headers): Headers {
     headers.set('Access-Control-Allow-Origin', '*');
     return headers;
+}
+
+/** Error response with CORS headers and no body. */
+function errResp(status: number): Response {
+    return new Response(null, { status, headers: CORS_HEADERS });
+}
+
+/** Stream a remote body with CORS, copying original headers. */
+function streamResp(resp: Response): Response {
+    const headers = new Headers();
+    for (const [key, val] of resp.headers.entries()) {
+        headers.set(key, val);
+      }
+    withCors(headers);
+    return new Response(resp.body, {
+        status: resp.status,
+        statusText: resp.statusText,
+        headers,
+      });
 }
 
 /** Generate an ETag from filename and size. */
@@ -26,17 +45,18 @@ function generateETag(fileName: string, size: number): string {
         const char = fileName.charCodeAt(i);
         hash = ((hash << 5) - hash) + char;
         hash = hash & hash;
-    }
+     }
     return `"${hash}-${size}"`;
 }
 
-/** Stream a nemweb URL, adjusting response based on content type.
- * In Cloudflare Workers, fetch() only waits for headers — body is a ReadableStream. */
+/** Stream a nemweb URL, routing based on content type.
+ * HTML → folder listing (JSON), anything else → direct stream.
+ * Cloudflare Workers: fetch() only waits for headers, body is ReadableStream. */
 async function handleFlexible(url: string, request: Request): Promise<Response> {
     const resp = await fetch(url);
     const contentType = resp.headers.get('Content-Type') || '';
 
-    // HTML → parse as folder listing, return JSON
+      // HTML → parse as folder listing, return JSON
     if (contentType.includes('text/html')) {
         const html = await resp.text();
         const { parseDirectoryListing } = await import('./nemweb.js');
@@ -44,11 +64,8 @@ async function handleFlexible(url: string, request: Request): Promise<Response> 
         const parsed = parseDirectoryListing(html, folderName || '');
 
         if (parsed.items.length === 0) {
-            return new Response('Folder not found or empty', {
-                status: 404,
-                headers: CORS_HEADERS,
-            });
-        }
+            return errResp(404);
+         }
 
         return new Response(
             JSON.stringify({
@@ -58,34 +75,18 @@ async function handleFlexible(url: string, request: Request): Promise<Response> 
                     date: i.date.toISOString(),
                     size: i.size,
                     type: i.type,
-                })),
-            }),
-            {
-                status: 200,
-                headers: {
-                    'Content-Type': 'application/json',
-                    ...CORS_HEADERS,
-                },
-            },
-        );
-    }
+                 })),
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS } },
+          );
+     }
 
-    // Non-HTML → stream body immediately (ReadableStream passed through, not consumed)
-    const headers = new Headers();
-    for (const [key, val] of resp.headers.entries()) {
-        headers.set(key, val);
-    }
-    withCors(headers);
-
-    return new Response(resp.body, {
-        status: resp.status,
-        statusText: resp.statusText,
-        headers,
-    });
+      // Non-HTML → stream body immediately (ReadableStream, not consumed)
+    return streamResp(resp);
 }
 
-/** Fetch directory listing and stream the latest matching file.
- * Honours If-None-Match / If-Modified-Since for conditional caching. */
+/** Find the latest file in a folder and stream it with caching.
+ * Honours If-None-Match / If-Modified-Since for conditional 304 responses. */
 async function handleLatestZip(
     folderName: string,
     request: Request,
@@ -93,27 +94,21 @@ async function handleLatestZip(
     const listing = await getFolderListing(folderName);
 
     if (!listing || listing.items.length === 0) {
-        return new Response('Folder not found or empty', {
-            status: 404,
-            headers: CORS_HEADERS,
-        });
-    }
+        return errResp(404);
+     }
 
-    // Find the latest file matching the nemweb datetime pattern
+      // Find the latest file matching the nemweb datetime pattern
     const matchIdx = listing.items.findIndex(
-        (i) => i.type === 'zip' && extractFileDatetime(i.name) !== null,
-    );
+         (i) => i.type === 'zip' && extractFileDatetime(i.name) !== null,
+     );
 
     const fileInfo = matchIdx >= 0
-        ? listing.items[matchIdx]
-        : listing.items.find((i) => i.type === 'zip' || i.type === 'file');
+         ? listing.items[matchIdx]
+         : listing.items.find((i) => i.type === 'zip' || i.type === 'file');
 
     if (!fileInfo) {
-        return new Response('No files found', {
-            status: 404,
-            headers: CORS_HEADERS,
-        });
-    }
+        return errResp(404);
+     }
 
     const fileName = fileInfo.name;
     const fileDate = new Date(fileInfo.date);
@@ -121,17 +116,17 @@ async function handleLatestZip(
     const ifNoneMatch = request.headers.get('If-None-Match');
     const ifModifiedSince = request.headers.get('If-Modified-Since');
 
-    // Check If-None-Match
+      // Conditional 304: ETag
     if (ifNoneMatch && (ifNoneMatch === etag || ifNoneMatch === '*')) {
         const headers = new Headers();
         headers.set('ETag', etag);
         headers.set('X-File-Name', fileName);
         headers.set('X-File-Size', String(fileInfo.size));
         withCors(headers);
-        return new Response('', { status: 304, headers });
-    }
+        return new Response(null, { status: 304, headers });
+     }
 
-    // Check If-Modified-Since
+      // Conditional 304: Last-Modified
     if (ifModifiedSince) {
         const imsDate = new Date(ifModifiedSince);
         if (!isNaN(imsDate.getTime()) && fileDate.getTime() <= imsDate.getTime()) {
@@ -139,52 +134,43 @@ async function handleLatestZip(
             headers.set('Last-Modified', fileDate.toUTCString());
             headers.set('X-File-Name', fileName);
             withCors(headers);
-            return new Response('', { status: 304, headers });
-        }
-    }
+            return new Response(null, { status: 304, headers });
+         }
+     }
 
     try {
         const url = `${BASE_URL}/Reports/${folderName}/${fileName}`;
         return await handleFlexible(url, request);
-    } catch {
-        return new Response('Failed to stream file', {
-            status: 500,
-            headers: CORS_HEADERS,
-        });
-    }
+     } catch {
+        return errResp(500);
+     }
 }
 
 export default {
     async fetch(request: Request): Promise<Response> {
-        // Handle CORS preflight
+          // CORS preflight
         if (request.method === 'OPTIONS') {
-            return new Response('', {
-                status: 204,
-                headers: CORS_HEADERS,
-            });
-        }
+            return errResp(204);
+         }
 
         const u = new URL(request.url);
         const pathname = u.pathname;
 
-        // All paths must start with /Reports
+          // All paths must start with /Reports
         if (!pathname.startsWith('/Reports')) {
-            return new Response('Not Found', {
-                status: 404,
-                headers: CORS_HEADERS,
-            });
-        }
+            return errResp(404);
+         }
 
-        // Strip /Reports prefix
+          // Strip /Reports prefix
         const relative = pathname.slice('/Reports'.length).replace(/\/+$/, '');
 
-        // /Reports/FOLDER/latest — special: stream latest zip with caching
+          // /Reports/FOLDER/latest → stream latest zip with caching
         if (relative.endsWith('/latest')) {
             const folderName = relative.slice(0, -'/latest'.length);
             return await handleLatestZip(folderName, request);
-        }
+         }
 
-        // Everything else: fetch from nemweb, route based on content type
+          // Everything else → probe content type, route accordingly
         return await handleFlexible(`${BASE_URL}/Reports/${relative}`, request);
-    },
+     },
 };
