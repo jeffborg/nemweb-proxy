@@ -65,6 +65,56 @@ Prioritizes files matching the nemweb datetime pattern (`<PREFIX>_<FOLDER>_<YYYY
 
 All responses include `Access-Control-Allow-Origin: *`. Preflight `OPTIONS` requests are supported.
 
+## Frontend Usage
+
+This is a **CORS-enabled proxy** — all requests go to the same origin as your SPA. No CORS headaches.
+
+### Browsing folders
+
+```ts
+// List all top-level report directories
+const resp = await fetch('/Reports/');
+const data = await resp.json();
+console.log(data.items);
+// → [{ name: "CURRENT", type: "directory", ... }, ...]
+
+// List contents of a subfolder
+const subfolder = data.items.find(i => i.name === 'CURRENT');
+const folderResp = await fetch(`/Reports/${subfolder.name}/`);
+const folder = await folderResp.json();
+```
+
+### Downloading a file
+
+```ts
+// Stream a zip file (or any file type)
+const zipUrl = `/Reports/${subfolder.name}/FILENAME.zip`;
+const fileResp = await fetch(zipUrl);
+const blob = await fileResp.blob();
+
+// Or trigger a download
+const a = document.createElement('a');
+a.href = URL.createObjectURL(blob);
+a.download = blob.name;
+a.click();
+```
+
+### Getting the latest file
+
+```ts
+// Get latest zip from a folder
+const latestUrl = `/Reports/${subfolder.name}/latest`;
+const latestResp = await fetch(latestUrl);
+const blob = await latestResp.blob();
+```
+
+### Browser DevTools
+
+All routes work directly in the browser — useful for quick inspection before writing code:
+- `http://localhost:8787/Reports/` — JSON list of directories
+- `http://localhost:8787/Reports/CURRENT/PREDISPATCHFCST/` — JSON folder listing
+- `http://localhost:8787/Reports/CURRENT/PREDISPATCHFCST/latest` — stream latest zip (downloads in browser)
+
 ## Local Development
 
 ```bash
