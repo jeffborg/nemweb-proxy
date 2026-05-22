@@ -133,56 +133,57 @@ async function handleLatestZip(
 }
 
 /** Single entry point for all /Reports/ paths except /latest.
- *  Probes the nemweb URL and routes based on content type. */
+ *  Probes the nemweb URL and routes based on content type.
+ *  In Cloudflare Workers, fetch() only waits for headers — body is a ReadableStream. */
 async function handleFlexible(url: string, request: Request): Promise<Response> {
     const resp = await fetch(url);
     const contentType = resp.headers.get('Content-Type') || '';
 
     // HTML → parse as folder listing, return JSON
     if (contentType.includes('text/html')) {
-        const html = await resp.text();
-        const { parseDirectoryListing } = await import('./nemweb.js');
-        const folderName = url.split('/Reports/')[1]?.replace(/\/?$/, '');
-        const parsed = parseDirectoryListing(html, folderName || '');
+       const html = await resp.text();
+       const { parseDirectoryListing } = await import('./nemweb.js');
+       const folderName = url.split('/Reports/')[1]?.replace(/\/?$/, '');
+       const parsed = parseDirectoryListing(html, folderName || '');
 
-        if (parsed.items.length === 0) {
-            return new Response('Folder not found or empty', {
-                status: 404,
-                headers: CORS_HEADERS,
-            });
-        }
+       if (parsed.items.length === 0) {
+           return new Response('Folder not found or empty', {
+               status: 404,
+               headers: CORS_HEADERS,
+           });
+       }
 
-        return new Response(
-            JSON.stringify({
-                folder: parsed.name,
-                items: parsed.items.map(i => ({
-                    name: i.name,
-                    date: i.date.toISOString(),
-                    size: i.size,
-                    type: i.type,
-                })),
-            }),
-            {
-                status: 200,
-                headers: {
-                    'Content-Type': 'application/json',
-                    ...CORS_HEADERS,
-                },
-            },
-        );
+       return new Response(
+           JSON.stringify({
+               folder: parsed.name,
+               items: parsed.items.map(i => ({
+                   name: i.name,
+                   date: i.date.toISOString(),
+                   size: i.size,
+                   type: i.type,
+               })),
+           }),
+           {
+               status: 200,
+               headers: {
+                   'Content-Type': 'application/json',
+                   ...CORS_HEADERS,
+               },
+           },
+       );
     }
 
-    // Non-HTML → stream directly
+    // Non-HTML → stream body immediately (resp.body is a ReadableStream, not read)
     const headers = new Headers();
     for (const [key, val] of resp.headers.entries()) {
-        headers.set(key, val);
+       headers.set(key, val);
     }
     headers.set('Access-Control-Allow-Origin', '*');
 
     return new Response(resp.body, {
-        status: resp.status,
-        statusText: resp.statusText,
-        headers,
+       status: resp.status,
+       statusText: resp.statusText,
+       headers,
     });
 }
 
