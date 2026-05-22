@@ -12,79 +12,54 @@ The worker fetches directory listings via HTTP, parses the HTML to extract filen
 
 All routes are prefixed with `/Reports/`. The API is generic — any folder path works.
 
-### List report directories
+### Routing
 
-```
-GET /Reports/
-```
+Every path under `/Reports/` is fetched from nemweb.com.au and the response is adapted based on content type:
 
-Returns a JSON listing of subdirectories under `/Reports/`:
+- **`text/html`** → parsed as a folder listing, returned as JSON
+- **anything else** → streamed directly (zip, csv, etc.)
 
-```json
-{
-       "folder": "",
-       "items": [
-           { "name": "CURRENT", "date": "2026-05-21T00:00:00.000Z", "size": 0, "type": "directory" },
-           { "name": "ARCHIVE", "date": "2026-01-15T00:00:00.000Z", "size": 0, "type": "directory" }
-       ]
-}
-```
+### Routes
 
-### List folder contents
+| Path | Response |
+|------|----------|
+| `/Reports/` | List all subdirectories (CURRENT, ARCHIVE, etc.) |
+| `/Reports/FOLDER/` | List folder contents |
+| `/Reports/FOLDER/NAME` | HTML → list, otherwise → stream file |
+| `/Reports/FOLDER/latest` | Stream the latest zip from the folder |
 
-```
-GET /Reports/<FolderName>
-```
-
-Returns a JSON listing of items (files and/or subdirectories):
+### Folder listing response
 
 ```json
 {
-       "folder": "PREDISPATCHFCST",
-       "items": [
-           {
-               "name": "PUBLIC_PREDISPATCHFCST_202605211400_0000000518700246.zip",
-               "date": "2026-05-21T14:00:00.000Z",
-               "size": 587997,
-               "type": "zip"
-           },
-           {
-               "name": "SUBFOLDER",
-               "date": "2026-05-20T10:00:00.000Z",
-               "size": 0,
-               "type": "directory"
-           }
-       ]
+        "folder": "PREDISPATCHFCST",
+        "items": [
+            {
+                "name": "PUBLIC_PREDISPATCHFCST_202605211400_0000000518700246.zip",
+                "date": "2026-05-21T14:00:00.000Z",
+                "size": 587997,
+                "type": "zip"
+            },
+            {
+                "name": "SUBFOLDER",
+                "date": "2026-05-20T10:00:00.000Z",
+                "size": 0,
+                "type": "directory"
+            }
+        ]
 }
 ```
 
 Items are ordered: directories first, then files sorted by date descending.
-Both trailing slash and no-slash variants are supported.
 
-Nested paths are supported (e.g., `/Reports/ARCHIVE/PREDISPATCHFCST/`).
+### Latest file
 
-### Ambiguous paths (file or folder)
+`GET /Reports/<FolderName>/latest` streams the latest matching file. Supports conditional requests:
 
-```
-GET /Reports/<FolderName>/<Name>
-```
+- `If-Modified-Since` → `304 Not Modified` if unchanged
+- `If-None-Match` → `304 Not Modified` if ETag matches
 
-The worker probes the nemweb URL with a `HEAD` request:
-- **HTML response** → returns a folder listing (JSON)
-- **Other content** → streams the file directly
-
-### Get latest file
-
-```
-GET /Reports/<FolderName>/latest
-```
-
-Streams the latest file from the folder. Supports conditional requests:
-
-- `If-Modified-Since` — returns `304 Not Modified` if the file hasn't changed
-- `If-None-Match` — returns `304 Not Modified` if the ETag matches
-
-The `latest` endpoint prioritizes files matching the nemweb datetime naming pattern (`<PREFIX>_<FOLDER>_<YYYYMMDDHHMM>_<CHECKSUM>.zip`), falling back to the most recent file by timestamp if none match.
+Prioritizes files matching the nemweb datetime pattern (`<PREFIX>_<FOLDER>_<YYYYMMDDHHMM>_<CHECKSUM>.zip`), falling back to the most recent file by timestamp.
 
 ### CORS
 
@@ -119,11 +94,11 @@ Run `npm run dev` and visit:
 ## Project Structure
 
 ```
-src/worker.ts            ← Cloudflare Worker fetch() — URL routing, CORS, conditional caching
-src/nemweb.ts            ← Core library — HTML directory parsing, file streaming, listing
-src/types.ts             ← Interface definitions
-src/test.ts              ← Integration tests against live nemweb.com.au
-src/index.ts             ← Library exports
+src/worker.ts             ← Cloudflare Worker fetch() — URL routing, CORS, conditional caching
+src/nemweb.ts             ← Core library — HTML directory parsing, file streaming, listing
+src/types.ts              ← Interface definitions
+src/test.ts               ← Integration tests against live nemweb.com.au
+src/index.ts              ← Library exports
 ```
 
 ## Data Format

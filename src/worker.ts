@@ -6,69 +6,14 @@ import {
 const BASE_URL = 'https://nemweb.com.au';
 
 const CORS_HEADERS: Record<string, string> = {
-     'Access-Control-Allow-Origin': '*',
-     'Access-Control-Allow-Methods': 'GET, OPTIONS',
-     'Access-Control-Allow-Headers': 'Content-Type, Range, If-Modified-Since, If-None-Match',
-     'Access-Control-Max-Age': '86400',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Range, If-Modified-Since, If-None-Match',
+      'Access-Control-Max-Age': '86400',
 };
 
-/** Probe a nemweb URL with HEAD to determine if it's HTML (folder) or a file. */
-async function probeContentType(path: string): Promise<'html' | 'file'> {
-    const url = `${BASE_URL}${path}`;
-    try {
-        const resp = await fetch(url, { method: 'HEAD' });
-        const ct = resp.headers.get('Content-Type') || '';
-        return ct.includes('text/html') ? 'html' : 'file';
-    } catch {
-        return 'file';
-    }
-}
-
-/** Stream a nemweb URL directly, honouring conditional headers. */
-async function streamURL(
-    url: string,
-    request: Request,
-): Promise<Response> {
-    const resp = await fetch(url, {
-        method: request.method,
-        headers: {
-            'If-Modified-Since': request.headers.get('If-Modified-Since') || '',
-            'If-None-Match': request.headers.get('If-None-Match') || '',
-        },
-    });
-
-    const headers = new Headers();
-    for (const [key, val] of resp.headers.entries()) {
-        headers.set(key, val);
-    }
-
-    if (resp.ok) {
-        headers.set('Access-Control-Allow-Origin', '*');
-        return new Response(resp.body, {
-            status: resp.status,
-            statusText: resp.statusText,
-            headers,
-        });
-    }
-
-    return new Response(resp.statusText, {
-        status: resp.status,
-        headers,
-    });
-}
-
-function generateETag(fileName: string, size: number): string {
-    let hash = 0;
-    for (let i = 0; i < fileName.length; i++) {
-        const char = fileName.charCodeAt(i);
-        hash = ((hash << 5) - hash) + char;
-        hash = hash & hash;
-    }
-    return `"${hash}-${size}"`;
-}
-
-/** List folder contents as JSON (works for any folder under /Reports/). */
-async function handleListing(folderName: string): Promise<Response> {
+/** List folder contents as JSON. */
+async function listFromListing(folderName: string): Promise<Response> {
     const listing = await getFolderListing(folderName);
 
     if (!listing || listing.items.length === 0) {
@@ -93,7 +38,7 @@ async function handleListing(folderName: string): Promise<Response> {
     );
 }
 
-/** Fetch directory listing and find the latest matching file */
+/** Fetch directory listing and stream the latest matching file. */
 async function handleLatestZip(
     folderName: string,
     request: Request,
@@ -159,7 +104,26 @@ async function handleLatestZip(
 
     try {
         const url = `${BASE_URL}/Reports/${folderName}/${fileName}`;
-        return await streamURL(url, request);
+        const resp = await fetch(url);
+        const headers = new Headers();
+        for (const [key, val] of resp.headers.entries()) {
+            headers.set(key, val);
+        }
+        headers.set('Access-Control-Allow-Origin', '*');
+        headers.set('Content-Disposition', `attachment; filename="${fileName}"`);
+
+        if (resp.ok) {
+            return new Response(resp.body, {
+                status: resp.status,
+                statusText: resp.statusText,
+                headers,
+            });
+        }
+
+        return new Response(resp.statusText, {
+            status: resp.status,
+            headers,
+        });
     } catch {
         return new Response('Failed to stream file', {
             status: 500,
@@ -168,26 +132,68 @@ async function handleLatestZip(
     }
 }
 
-/** Stream a nemweb URL, returning HTML as a parsed folder listing. */
-async function handleAmbiguous(
-    parts: string[],
-    request: Request,
-): Promise<Response> {
-    const folderName = parts[0];
-    const name = parts[1];
+/** Single entry point for all /Reports/ paths except /latest.
+ *  Probes the nemweb URL and routes based on content type. */
+async function handleFlexible(url: string, request: Request): Promise<Response> {
+    const resp = await fetch(url);
+    const contentType = resp.headers.get('Content-Type') || '';
 
-    // Probe: is /Reports/FOLDER/NAME HTML (folder) or a file?
-    const contentType = await probeContentType(
-        `/Reports/${folderName}/${name}`,
-    );
+    // HTML → parse as folder listing, return JSON
+    if (contentType.includes('text/html')) {
+        const html = await resp.text();
+        const { parseDirectoryListing } = await import('./nemweb.js');
+        const folderName = url.split('/Reports/')[1]?.replace(/\/?$/, '');
+        const parsed = parseDirectoryListing(html, folderName || '');
 
-    if (contentType === 'html') {
-        // It's a subfolder — list it
-        return await handleListing(`${folderName}/${name}`);
+        if (parsed.items.length === 0) {
+            return new Response('Folder not found or empty', {
+                status: 404,
+                headers: CORS_HEADERS,
+            });
+        }
+
+        return new Response(
+            JSON.stringify({
+                folder: parsed.name,
+                items: parsed.items.map(i => ({
+                    name: i.name,
+                    date: i.date.toISOString(),
+                    size: i.size,
+                    type: i.type,
+                })),
+            }),
+            {
+                status: 200,
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...CORS_HEADERS,
+                },
+            },
+        );
     }
 
-    // It's a file — stream it directly
-    return await streamURL(`/Reports/${folderName}/${name}`, request);
+    // Non-HTML → stream directly
+    const headers = new Headers();
+    for (const [key, val] of resp.headers.entries()) {
+        headers.set(key, val);
+    }
+    headers.set('Access-Control-Allow-Origin', '*');
+
+    return new Response(resp.body, {
+        status: resp.status,
+        statusText: resp.statusText,
+        headers,
+    });
+}
+
+function generateETag(fileName: string, size: number): string {
+    let hash = 0;
+    for (let i = 0; i < fileName.length; i++) {
+        const char = fileName.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash;
+    }
+    return `"${hash}-${size}"`;
 }
 
 export default {
@@ -211,35 +217,16 @@ export default {
             });
         }
 
-        // Strip /Reports prefix — the rest is the relative path
+        // Strip /Reports prefix
         const relative = pathname.slice('/Reports'.length).replace(/\/+$/, '');
 
-        // /Reports/FOLDER/latest
+        // /Reports/FOLDER/latest — special: stream latest zip with caching
         if (relative.endsWith('/latest')) {
             const folderName = relative.slice(0, -'/latest'.length);
             return await handleLatestZip(folderName, request);
         }
 
-        const parts = relative.split('/').filter(Boolean);
-
-        // /Reports — list root
-        if (parts.length === 0) {
-            return await handleListing('');
-        }
-
-        // /Reports/FOLDER — list folder
-        if (parts.length === 1) {
-            return await handleListing(parts[0]);
-        }
-
-        // /Reports/FOLDER/NAME — ambiguous: could be file or subfolder
-        // Probe content type to decide
-        if (parts.length === 2) {
-            return await handleAmbiguous(parts, request);
-        }
-
-        // /Reports/FOLDER1/FOLDER2/... — deeper nesting is a folder listing
-        const folderName = parts.join('/');
-        return await handleListing(folderName);
+        // Everything else: fetch from nemweb, route based on content type
+        return await handleFlexible(`${BASE_URL}/Reports/${relative}`, request);
     },
 };
