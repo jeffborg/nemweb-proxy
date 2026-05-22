@@ -12,32 +12,6 @@ const CORS_HEADERS: Record<string, string> = {
       'Access-Control-Max-Age': '86400',
 };
 
-/** List folder contents as JSON. */
-async function listFromListing(folderName: string): Promise<Response> {
-    const listing = await getFolderListing(folderName);
-
-    if (!listing || listing.items.length === 0) {
-        return new Response('Folder not found or empty', {
-            status: 404,
-            headers: CORS_HEADERS,
-        });
-    }
-
-    return new Response(
-        JSON.stringify({
-            folder: listing.folder,
-            items: listing.items,
-        }),
-        {
-            status: 200,
-            headers: {
-                'Content-Type': 'application/json',
-                ...CORS_HEADERS,
-            },
-        },
-    );
-}
-
 /** Fetch directory listing and stream the latest matching file. */
 async function handleLatestZip(
     folderName: string,
