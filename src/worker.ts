@@ -1,6 +1,7 @@
 import {
     getFolderListing,
     extractFileDatetime,
+    parseDirectoryListing
 } from './nemweb.js';
 
 const BASE_URL = 'https://nemweb.com.au';
@@ -71,7 +72,6 @@ async function handleFlexible(
        // HTML → parse as folder listing, return JSON
     if (resp.ok && contentType.includes('text/html')) {
         const html = await resp.text();
-        const { parseDirectoryListing } = await import('./nemweb.js');
         const folderName = url.split('/Reports/')[1]?.replace(/\/?$/, '');
         const parsed = parseDirectoryListing(html, folderName || '');
 
