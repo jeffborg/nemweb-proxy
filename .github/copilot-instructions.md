@@ -11,7 +11,8 @@ Cloudflare Worker + TypeScript library for streaming NEMWeb data files from AEMO
 | `npm run dev` | Start Cloudflare Workers dev server (wrangler) |
 | `npx tsc --noEmit` | Type-check (returns 0 on success) |
 | `npm run build` | Compile to dist/ |
-| `npm test` | Integration tests against live nemweb.com.au |
+| `npm test` | Worker tests with a mocked upstream |
+| `npm run test:live` | Print results from live nemweb.com.au |
 
 ## Architecture
 
@@ -100,5 +101,5 @@ FolderListing { folder, items: { name, date, size, type }[] }
 
 ## Testing
 
-Run against live nemweb.com.au: `npm test`
+Worker tests: `npm test`. Against live nemweb.com.au: `npm run test:live`
 Test locally: `npm run dev` then `curl http://localhost:8787/Reports/CURRENT/PREDISPATCHFCST/latest`

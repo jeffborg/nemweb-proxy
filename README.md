@@ -145,8 +145,11 @@ npx tsc --noEmit
 # Build to dist/
 npm run build
 
-# Run integration tests against live nemweb.com.au
+# Run the tests (no network needed)
 npm test
+
+# Print results from live nemweb.com.au
+npm run test:live
 ```
 
 Run `npm run dev` and visit:
@@ -162,7 +165,8 @@ Run `npm run dev` and visit:
 src/worker.ts             ← Cloudflare Worker fetch() — URL routing, CORS, conditional caching
 src/nemweb.ts             ← Core library — HTML directory parsing, file streaming, listing
 src/types.ts              ← Interface definitions
-src/test.ts               ← Integration tests against live nemweb.com.au
+src/test.ts               ← Live check against nemweb.com.au (npm run test:live)
+test/worker.test.ts       ← Worker tests with a mocked upstream
 src/index.ts              ← Library exports
 ```
 
