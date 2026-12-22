@@ -1,14 +1,52 @@
-import { ListItem, ParsedDirectory, LatestZip, FolderListing } from './types.js';
+import { ListItem, ListingFilter, ParsedDirectory, LatestZip, FolderListing } from './types.js';
 
 const BASE_URL = 'https://nemweb.com.au';
+
+/** Edge cache lifetimes in seconds. */
+const EDGE_TTL_FILE = 86400;
+const EDGE_TTL_LISTING = 15;
+export const EDGE_TTL_LIVE = 2;
+
+/** Zips with a timestamp in the name are never rewritten by AEMO. */
+export function isImmutableFile(url: string): boolean {
+    return /_\d{12,14}[_.][^/]*zip$/i.test(url);
+}
+
+/** The dispatch folder is where each new 5 minute price first appears. */
+export function isLiveListing(url: string): boolean {
+    return /\/DispatchIS_Reports\/?$/i.test(url);
+}
+
+/**
+ * Fetch from nemweb through Cloudflare's edge cache, so many clients polling the
+ * same folder cost one upstream request (nemweb answers bursts with 403s).
+ * Errors are never cached.
+ */
+export function fetchUpstream(
+    url: string,
+    ttl = isImmutableFile(url) ? EDGE_TTL_FILE : isLiveListing(url) ? EDGE_TTL_LIVE : EDGE_TTL_LISTING,
+): Promise<Response> {
+    return fetch(url, {
+        cf: {
+            cacheEverything: true,
+            cacheTtlByStatus: { '200-299': ttl, '300-599': -1 },
+          },
+      } as RequestInit);
+}
 
 /**
  * Parse the HTML directory listing from nemweb.
  * Format: "Day, Month Date, Year HH:MM AM/PM <size> <A HREF=\"...\">filename</A>"
  * Directories use: "Day, Month Date, Year HH:MM AM/PM &lt;dir&gt; <A HREF=\"...\">filename</A>"
- * Returns all items (zip files, regular files, and subdirectories).
+ * Returns all items (zip files, regular files, and subdirectories), narrowed by
+ * the optional filter: `match` keeps names containing any of the given strings,
+ * `limit` keeps the newest N files.
  */
-export function parseDirectoryListing(html: string, folderName: string): ParsedDirectory {
+export function parseDirectoryListing(
+    html: string,
+    folderName: string,
+    filter: ListingFilter = {},
+): ParsedDirectory {
     const items: ListItem[] = [];
 
       // Two patterns:
@@ -21,6 +59,7 @@ export function parseDirectoryListing(html: string, folderName: string): ParsedD
         const dateStr = match[2].trim();
         const dirMarker = match[3];
         const fileName = match[4];
+        if (filter.match?.length && !filter.match.some(m => fileName.includes(m))) continue;
         const date = parseDate(dateStr);
 
         if (date && fileName) {
@@ -42,9 +81,10 @@ export function parseDirectoryListing(html: string, folderName: string): ParsedD
 
           // Directories first, then files sorted by date descending
     const dirs = items.filter(i => i.type === 'directory');
-    const files = items.filter(i => i.type !== 'directory').sort((a, b) => b.date.getTime() - a.date.getTime());
+    const files = items.filter(i => i.type !== 'directory').sort(
+        (a, b) => b.date.getTime() - a.date.getTime() || (a.name < b.name ? 1 : -1));
 
-    return { name: folderName, items: [...dirs, ...files] };
+    return { name: folderName, items: [...dirs, ...files.slice(0, filter.limit)] };
 }
 
 /** Parse a date string as AEST (+10:00) and return a Date object. */
@@ -91,7 +131,7 @@ export async function downloadAnyStream(
        const fileUrl = folderName
         ? `${BASE_URL}/Reports/${folderName}/${fileName}`
         : `${BASE_URL}/Reports/${fileName}`;
-    const response = await fetch(fileUrl);
+    const response = await fetchUpstream(fileUrl);
 
     if (!response.ok) {
         throw new Error(`Failed to download ${fileUrl}: ${response.status} ${response.statusText}`);
@@ -123,7 +163,7 @@ export async function getLatestZipOnly(
     folderName: string,
 ): Promise<LatestZip | null> {
        const url = `${BASE_URL}/Reports/${folderName}`;
-    const response = await fetch(url);
+    const response = await fetchUpstream(url);
 
     if (!response.ok) {
         return null;
@@ -167,7 +207,7 @@ export async function getFolderListing(
 ): Promise<FolderListing | null> {
        const url = `${BASE_URL}/Reports/${folderName}`;
 
-       const response = await fetch(url);
+       const response = await fetchUpstream(url);
 
        if (!response.ok) {
            return null;

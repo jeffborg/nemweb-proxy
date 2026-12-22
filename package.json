@@ -7,7 +7,8 @@
   "scripts": {
    "build": "tsc",
    "dev": "wrangler dev",
-   "test": "tsx src/test.ts"
+   "test": "tsx --test test/*.test.ts",
+   "test:live": "tsx src/test.ts"
   },
   "keywords": ["aemo", "nemweb", "energy", "data"],
   "author": "",

@@ -27,6 +27,9 @@ Every path under `/Reports/` is fetched from nemweb.com.au and the response is a
 | `/Reports/FOLDER/` | List folder contents |
 | `/Reports/FOLDER/NAME` | HTML → list, otherwise → stream file |
 | `/Reports/FOLDER/latest` | Stream the latest zip from the folder |
+| `/live` | Current 5 minute prices, demand and flows from AEMO's dashboard |
+
+`/live` comes from the API behind AEMO's public dashboard, which browsers can't call directly. That API answers bursts with `429`, which is passed on.
 
 ### Folder listing response
 
@@ -51,6 +54,22 @@ Every path under `/Reports/` is fetched from nemweb.com.au and the response is a
 ```
 
 Items are ordered: directories first, then files sorted by date descending.
+
+Large folders can be narrowed with query parameters:
+
+- `?limit=N` - only the newest N files
+- `?match=A,B` - only names containing any of the comma-separated strings, e.g. `?match=_20261222`
+
+### Caching
+
+Upstream sends `no-store` on everything. The worker overrides this:
+
+| Resource | Edge | Browser |
+|----------|------|---------|
+| Timestamped zips (immutable) | 1 day | 1 year, `immutable` |
+| Listings, `/latest`, other files | 15 seconds | 15 seconds (other files: upstream headers) |
+| `/live` and the `DispatchIS_Reports` listing | 2 seconds | 2 seconds |
+| Errors | not cached (`/live`: 2 seconds) | not cached |
 
 ### Latest file
 
@@ -130,8 +149,11 @@ npx tsc --noEmit
 # Build to dist/
 npm run build
 
-# Run integration tests against live nemweb.com.au
+# Run the tests (no network needed)
 npm test
+
+# Print results from live nemweb.com.au
+npm run test:live
 ```
 
 Run `npm run dev` and visit:
@@ -147,7 +169,8 @@ Run `npm run dev` and visit:
 src/worker.ts             ← Cloudflare Worker fetch() — URL routing, CORS, conditional caching
 src/nemweb.ts             ← Core library — HTML directory parsing, file streaming, listing
 src/types.ts              ← Interface definitions
-src/test.ts               ← Integration tests against live nemweb.com.au
+src/test.ts               ← Live check against nemweb.com.au (npm run test:live)
+test/worker.test.ts       ← Worker tests with a mocked upstream
 src/index.ts              ← Library exports
 ```
 

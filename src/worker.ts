@@ -1,8 +1,13 @@
 import {
     getFolderListing,
     extractFileDatetime,
+    fetchUpstream,
+    EDGE_TTL_LIVE,
+    isImmutableFile,
+    isLiveListing,
     parseDirectoryListing
 } from './nemweb.js';
+import { ListingFilter } from './types.js';
 
 const BASE_URL = 'https://nemweb.com.au';
 
@@ -11,12 +16,25 @@ const CORS_HEADERS: Record<string, string> = {
        'Access-Control-Allow-Origin': '*',
        'Access-Control-Allow-Methods': 'GET, OPTIONS',
        'Access-Control-Allow-Headers': 'Content-Type, Range, If-Modified-Since, If-None-Match',
+       'Access-Control-Expose-Headers': 'ETag, Last-Modified, Content-Length, X-File-Name, X-File-Size',
        'Access-Control-Max-Age': '86400',
 };
 
+/** AEMO's public dashboard. Its page reads the API key from its own public config. */
+const DASHBOARD_URL = 'https://dashboards.public.aemo.com.au';
+const DASHBOARD_CONFIG_URL = `${DASHBOARD_URL}/config.json`;
+const DASHBOARD_SUMMARY_URL = `${DASHBOARD_URL}/NEM/v1/PWS/NEMDashboard/elecSummary`;
+
+/** Browser cache lifetimes. Timestamped zips never change once published. */
+const CACHE_FILE = 'public, max-age=31536000, immutable';
+const CACHE_LISTING = 'public, max-age=15';
+const CACHE_LIVE = 'public, max-age=2';
+
 /** Add CORS to an existing Headers object. */
 function withCors(headers: Headers): Headers {
-    headers.set('Access-Control-Allow-Origin', '*');
+    for (const [key, val] of Object.entries(CORS_HEADERS)) {
+        headers.set(key, val);
+      }
     return headers;
 }
 
@@ -66,16 +84,17 @@ async function handleFlexible(
     request: Request,
     extraHeaders?: Record<string, string>,
 ): Promise<Response> {
-    const resp = await fetch(url);
+    const resp = await fetchUpstream(url);
     const contentType = resp.headers.get('Content-Type') || '';
 
        // HTML → parse as folder listing, return JSON
     if (resp.ok && contentType.includes('text/html')) {
         const html = await resp.text();
         const folderName = url.split('/Reports/')[1]?.replace(/\/?$/, '');
-        const parsed = parseDirectoryListing(html, folderName || '');
+        const parsed = parseDirectoryListing(html, folderName || '', listingFilter(request));
 
-        if (parsed.items.length === 0) {
+           // An empty result is only a 404 when nothing was filtered out
+        if (parsed.items.length === 0 && !new URL(request.url).searchParams.has('match')) {
             return errResp(404);
           }
 
@@ -89,12 +108,24 @@ async function handleFlexible(
                     type: i.type,
                  })),
                }),
-               { status: 200, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS } },
+               { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': isLiveListing(url) ? CACHE_LIVE : CACHE_LISTING, ...CORS_HEADERS } },
            );
       }
 
        // Non-HTML → stream body immediately (ReadableStream, not consumed)
-    return streamResp(resp, extraHeaders);
+       // Upstream sends no-store on everything, so override it for immutable files
+    const cacheHeaders: Record<string, string> = resp.status === 200 && isImmutableFile(url)
+          ? { 'Cache-Control': CACHE_FILE }
+          : {};
+    return streamResp(resp, { ...cacheHeaders, ...extraHeaders });
+}
+
+/** Read the ?match= and ?limit= listing filters from the request. */
+function listingFilter(request: Request): ListingFilter {
+    const params = new URL(request.url).searchParams;
+    const match = (params.get('match') || '').split(',').filter(Boolean);
+    const limit = parseInt(params.get('limit') || '', 10);
+    return { match, limit: limit > 0 ? limit : undefined };
 }
 
 /** Find the latest file in a folder and stream it with caching.
@@ -154,10 +185,38 @@ async function handleLatestZip(
         const url = `${BASE_URL}/Reports/${folderName}/${fileName}`;
         return await handleFlexible(url, request, {
             'Content-Disposition': `attachment; filename="${fileName}"`,
+            'Cache-Control': CACHE_LISTING,
+            'ETag': etag,
+            'Last-Modified': fileDate.toUTCString(),
+            'X-File-Name': fileName,
+            'X-File-Size': String(fileInfo.size),
         });
       } catch {
         return errResp(500);
       }
+}
+
+/**
+ * The current 5 minute dispatch summary, as AEMO's dashboard shows it.
+ * The dashboard answers bursts with 429s, so every reply, good or bad, is shared
+ * from the edge cache for a couple of seconds.
+ */
+async function handleLive(): Promise<Response> {
+    const config = await fetchUpstream(DASHBOARD_CONFIG_URL, 300);
+    const { xApiKey } = config.ok ? await config.json() as { xApiKey?: string } : {};
+    if (!xApiKey) {
+        return errResp(502);
+      }
+    const resp = await fetch(DASHBOARD_SUMMARY_URL, {
+        headers: { 'x-api-key': xApiKey },
+        cf: { cacheEverything: true, cacheTtlByStatus: { '200-599': EDGE_TTL_LIVE } },
+      } as RequestInit);
+    if (!resp.ok) {
+        return errResp(resp.status === 429 ? 429 : 502);
+      }
+    return new Response(resp.body, {
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': CACHE_LIVE, ...CORS_HEADERS },
+      });
 }
 
 export default {
@@ -170,7 +229,11 @@ export default {
         const u = new URL(request.url);
         const pathname = u.pathname;
 
-           // All paths must start with /Reports
+        if (pathname === '/live') {
+            return await handleLive();
+          }
+
+           // All other paths must start with /Reports
         if (!pathname.startsWith('/Reports')) {
             return errResp(404);
           }
