@@ -27,9 +27,9 @@ Every path under `/Reports/` is fetched from nemweb.com.au and the response is a
 | `/Reports/FOLDER/` | List folder contents |
 | `/Reports/FOLDER/NAME` | HTML → list, otherwise → stream file |
 | `/Reports/FOLDER/latest` | Stream the latest zip from the folder |
-| `/dashboard/config` | `{"xApiKey": "..."}`, the public API key of AEMO's dashboard |
+| `/live` | Current 5 minute prices, demand and flows from AEMO's dashboard |
 
-`/dashboard/config` lives outside `/Reports/`. AEMO's dashboard API (`dashboards.public.aemo.com.au`) allows cross-origin calls, but the `config.json` holding its key does not, so the worker passes the key on.
+`/live` comes from the API behind AEMO's public dashboard, which browsers can't call directly. That API answers bursts with `429`, which is passed on.
 
 ### Folder listing response
 
@@ -68,7 +68,8 @@ Upstream sends `no-store` on everything. The worker overrides this:
 |----------|------|---------|
 | Timestamped zips (immutable) | 1 day | 1 year, `immutable` |
 | Listings, `/latest`, other files | 15 seconds | 15 seconds (other files: upstream headers) |
-| Errors | not cached | not cached |
+| `/live` and the `DispatchIS_Reports` listing | 2 seconds | 2 seconds |
+| Errors | not cached (`/live`: 2 seconds) | not cached |
 
 ### Latest file
 

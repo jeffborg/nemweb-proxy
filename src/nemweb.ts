@@ -5,10 +5,16 @@ const BASE_URL = 'https://nemweb.com.au';
 /** Edge cache lifetimes in seconds. */
 const EDGE_TTL_FILE = 86400;
 const EDGE_TTL_LISTING = 15;
+export const EDGE_TTL_LIVE = 2;
 
 /** Zips with a timestamp in the name are never rewritten by AEMO. */
 export function isImmutableFile(url: string): boolean {
     return /_\d{12,14}[_.][^/]*zip$/i.test(url);
+}
+
+/** The dispatch folder is where each new 5 minute price first appears. */
+export function isLiveListing(url: string): boolean {
+    return /\/DispatchIS_Reports\/?$/i.test(url);
 }
 
 /**
@@ -18,7 +24,7 @@ export function isImmutableFile(url: string): boolean {
  */
 export function fetchUpstream(
     url: string,
-    ttl = isImmutableFile(url) ? EDGE_TTL_FILE : EDGE_TTL_LISTING,
+    ttl = isImmutableFile(url) ? EDGE_TTL_FILE : isLiveListing(url) ? EDGE_TTL_LIVE : EDGE_TTL_LISTING,
 ): Promise<Response> {
     return fetch(url, {
         cf: {

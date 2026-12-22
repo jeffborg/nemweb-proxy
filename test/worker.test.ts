@@ -43,7 +43,7 @@ const names = async (path: string) => ((await (await get(path)).json()) as any).
 test('lists a folder as JSON, directories first then newest files', async () => {
     const response = await get(`${FOLDER}/`);
     assert.equal(response.status, 200);
-    assert.equal(response.headers.get('Cache-Control'), 'public, max-age=15');
+    assert.equal(response.headers.get('Cache-Control'), 'public, max-age=2');
     const { items } = (await response.json()) as any;
     assert.deepEqual(items.map((i: any) => i.name), ['DUPLICATE', NAMES[1][2], NAMES[0][2], NAMES[2][2]]);
     assert.equal(items[0].type, 'directory');
@@ -81,13 +81,15 @@ test('files without a timestamp keep the upstream caching', async () => {
     assert.equal((await get('/Reports/CURRENT/X/README.zip')).headers.get('Cache-Control'), NO_STORE);
 });
 
-test('edge caching is long for zips, short for listings and off for errors', async () => {
+test('edge caching is long for zips, short for listings, shortest for dispatch and off for errors', async () => {
     await get(`${FOLDER}/${LATEST}`);
+    await get('/Reports/CURRENT/TradingIS_Reports/');
     await get(`${FOLDER}/`);
     const ttl = upstream.map((call) => call.init.cf.cacheTtlByStatus);
     assert.deepEqual(ttl, [
         { '200-299': 86400, '300-599': -1 },
         { '200-299': 15, '300-599': -1 },
+        { '200-299': 2, '300-599': -1 },
     ]);
 });
 
@@ -124,19 +126,26 @@ test('latest is a 404 when the folder is missing', async () => {
     assert.equal((await get('/Reports/CURRENT/Missing/latest')).status, 404);
 });
 
-test('passes on only the dashboard key', async () => {
-    respond = () => Response.json({ xApiKey: 'public-key', NemRegions: [] });
-    const response = await get('/dashboard/config');
-    assert.deepEqual(await response.json(), { xApiKey: 'public-key' });
+test('live passes on the dashboard summary using its public key', async () => {
+    respond = (url) => url.endsWith('config.json') ? Response.json({ xApiKey: 'public-key' }) : Response.json({ data: { summary: [] } });
+    const response = await get('/live');
+    assert.deepEqual(await response.json(), { data: { summary: [] } });
     assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
-    assert.equal(upstream[0].url, 'https://dashboards.public.aemo.com.au/config.json');
+    assert.equal(response.headers.get('Cache-Control'), 'public, max-age=2');
+    assert.equal(upstream[1].init.headers['x-api-key'], 'public-key');
 });
 
-test('reports a dashboard failure as a 502', async () => {
+test('live shares a throttled reply instead of asking again', async () => {
+    respond = (url) => url.endsWith('config.json') ? Response.json({ xApiKey: 'k' }) : new Response('', { status: 429 });
+    assert.equal((await get('/live')).status, 429);
+    assert.deepEqual(upstream[1].init.cf.cacheTtlByStatus, { '200-599': 2 });
+});
+
+test('live is a 502 when the dashboard is broken', async () => {
     respond = () => Response.json({});
-    assert.equal((await get('/dashboard/config')).status, 502);
+    assert.equal((await get('/live')).status, 502);
     respond = () => new Response('', { status: 500 });
-    assert.equal((await get('/dashboard/config')).status, 502);
+    assert.equal((await get('/live')).status, 502);
 });
 
 test('answers CORS preflight and refuses paths outside /Reports without going upstream', async () => {

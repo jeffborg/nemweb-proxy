@@ -2,7 +2,9 @@ import {
     getFolderListing,
     extractFileDatetime,
     fetchUpstream,
+    EDGE_TTL_LIVE,
     isImmutableFile,
+    isLiveListing,
     parseDirectoryListing
 } from './nemweb.js';
 import { ListingFilter } from './types.js';
@@ -18,12 +20,15 @@ const CORS_HEADERS: Record<string, string> = {
        'Access-Control-Max-Age': '86400',
 };
 
-/** AEMO's public dashboard publishes its API key here, but without CORS headers. */
-const DASHBOARD_CONFIG_URL = 'https://dashboards.public.aemo.com.au/config.json';
+/** AEMO's public dashboard. Its page reads the API key from its own public config. */
+const DASHBOARD_URL = 'https://dashboards.public.aemo.com.au';
+const DASHBOARD_CONFIG_URL = `${DASHBOARD_URL}/config.json`;
+const DASHBOARD_SUMMARY_URL = `${DASHBOARD_URL}/NEM/v1/PWS/NEMDashboard/elecSummary`;
 
 /** Browser cache lifetimes. Timestamped zips never change once published. */
 const CACHE_FILE = 'public, max-age=31536000, immutable';
 const CACHE_LISTING = 'public, max-age=15';
+const CACHE_LIVE = 'public, max-age=2';
 
 /** Add CORS to an existing Headers object. */
 function withCors(headers: Headers): Headers {
@@ -103,7 +108,7 @@ async function handleFlexible(
                     type: i.type,
                  })),
                }),
-               { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': CACHE_LISTING, ...CORS_HEADERS } },
+               { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': isLiveListing(url) ? CACHE_LIVE : CACHE_LISTING, ...CORS_HEADERS } },
            );
       }
 
@@ -191,18 +196,26 @@ async function handleLatestZip(
       }
 }
 
-/** Relay the dashboard's public API key so browsers can call its API directly. */
-async function handleDashboardConfig(): Promise<Response> {
-    const resp = await fetchUpstream(DASHBOARD_CONFIG_URL, 60);
-    if (!resp.ok) {
-        return errResp(502);
-      }
-    const { xApiKey } = await resp.json() as { xApiKey?: string };
+/**
+ * The current 5 minute dispatch summary, as AEMO's dashboard shows it.
+ * The dashboard answers bursts with 429s, so every reply, good or bad, is shared
+ * from the edge cache for a couple of seconds.
+ */
+async function handleLive(): Promise<Response> {
+    const config = await fetchUpstream(DASHBOARD_CONFIG_URL, 300);
+    const { xApiKey } = config.ok ? await config.json() as { xApiKey?: string } : {};
     if (!xApiKey) {
         return errResp(502);
       }
-    return new Response(JSON.stringify({ xApiKey }), {
-        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache', ...CORS_HEADERS },
+    const resp = await fetch(DASHBOARD_SUMMARY_URL, {
+        headers: { 'x-api-key': xApiKey },
+        cf: { cacheEverything: true, cacheTtlByStatus: { '200-599': EDGE_TTL_LIVE } },
+      } as RequestInit);
+    if (!resp.ok) {
+        return errResp(resp.status === 429 ? 429 : 502);
+      }
+    return new Response(resp.body, {
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': CACHE_LIVE, ...CORS_HEADERS },
       });
 }
 
@@ -216,8 +229,8 @@ export default {
         const u = new URL(request.url);
         const pathname = u.pathname;
 
-        if (pathname === '/dashboard/config') {
-            return await handleDashboardConfig();
+        if (pathname === '/live') {
+            return await handleLive();
           }
 
            // All other paths must start with /Reports
