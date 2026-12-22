@@ -5,6 +5,11 @@ export interface ListItem {
     type: 'zip' | 'file' | 'directory';
 }
 
+export interface ListingFilter {
+    match?: string[];
+    limit?: number;
+}
+
 export interface ParsedDirectory {
     name: string;
     items: ListItem[];

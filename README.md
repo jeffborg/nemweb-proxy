@@ -52,6 +52,21 @@ Every path under `/Reports/` is fetched from nemweb.com.au and the response is a
 
 Items are ordered: directories first, then files sorted by date descending.
 
+Large folders can be narrowed with query parameters:
+
+- `?limit=N` - only the newest N files
+- `?match=A,B` - only names containing any of the comma-separated strings, e.g. `?match=_20261222`
+
+### Caching
+
+Upstream sends `no-store` on everything. The worker overrides this:
+
+| Resource | Edge | Browser |
+|----------|------|---------|
+| Timestamped zips (immutable) | 1 day | 1 year, `immutable` |
+| Listings, `/latest`, other files | 15 seconds | 15 seconds (other files: upstream headers) |
+| Errors | not cached | not cached |
+
 ### Latest file
 
 `GET /Reports/<FolderName>/latest` streams the latest matching file. Supports conditional requests:
