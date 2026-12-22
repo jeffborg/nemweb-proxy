@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 - CORS support on all endpoints
 - Integration tests against live nemweb.com.au
 - `?limit=` and `?match=` filters on folder listings
+- `/dashboard/config` passes on the public key of AEMO's dashboard API
 - Edge and browser caching: long-lived for immutable zips, 15s for listings
 
 ### Fixed

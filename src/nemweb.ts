@@ -16,8 +16,10 @@ export function isImmutableFile(url: string): boolean {
  * same folder cost one upstream request (nemweb answers bursts with 403s).
  * Errors are never cached.
  */
-export function fetchUpstream(url: string): Promise<Response> {
-    const ttl = isImmutableFile(url) ? EDGE_TTL_FILE : EDGE_TTL_LISTING;
+export function fetchUpstream(
+    url: string,
+    ttl = isImmutableFile(url) ? EDGE_TTL_FILE : EDGE_TTL_LISTING,
+): Promise<Response> {
     return fetch(url, {
         cf: {
             cacheEverything: true,

@@ -124,6 +124,21 @@ test('latest is a 404 when the folder is missing', async () => {
     assert.equal((await get('/Reports/CURRENT/Missing/latest')).status, 404);
 });
 
+test('passes on only the dashboard key', async () => {
+    respond = () => Response.json({ xApiKey: 'public-key', NemRegions: [] });
+    const response = await get('/dashboard/config');
+    assert.deepEqual(await response.json(), { xApiKey: 'public-key' });
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
+    assert.equal(upstream[0].url, 'https://dashboards.public.aemo.com.au/config.json');
+});
+
+test('reports a dashboard failure as a 502', async () => {
+    respond = () => Response.json({});
+    assert.equal((await get('/dashboard/config')).status, 502);
+    respond = () => new Response('', { status: 500 });
+    assert.equal((await get('/dashboard/config')).status, 502);
+});
+
 test('answers CORS preflight and refuses paths outside /Reports without going upstream', async () => {
     const preflight = await get(`${FOLDER}/`, {}, 'OPTIONS');
     assert.equal(preflight.status, 204);

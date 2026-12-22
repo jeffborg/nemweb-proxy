@@ -27,6 +27,9 @@ Every path under `/Reports/` is fetched from nemweb.com.au and the response is a
 | `/Reports/FOLDER/` | List folder contents |
 | `/Reports/FOLDER/NAME` | HTML → list, otherwise → stream file |
 | `/Reports/FOLDER/latest` | Stream the latest zip from the folder |
+| `/dashboard/config` | `{"xApiKey": "..."}`, the public API key of AEMO's dashboard |
+
+`/dashboard/config` lives outside `/Reports/`. AEMO's dashboard API (`dashboards.public.aemo.com.au`) allows cross-origin calls, but the `config.json` holding its key does not, so the worker passes the key on.
 
 ### Folder listing response
 

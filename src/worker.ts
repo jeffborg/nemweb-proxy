@@ -18,6 +18,9 @@ const CORS_HEADERS: Record<string, string> = {
        'Access-Control-Max-Age': '86400',
 };
 
+/** AEMO's public dashboard publishes its API key here, but without CORS headers. */
+const DASHBOARD_CONFIG_URL = 'https://dashboards.public.aemo.com.au/config.json';
+
 /** Browser cache lifetimes. Timestamped zips never change once published. */
 const CACHE_FILE = 'public, max-age=31536000, immutable';
 const CACHE_LISTING = 'public, max-age=15';
@@ -188,6 +191,21 @@ async function handleLatestZip(
       }
 }
 
+/** Relay the dashboard's public API key so browsers can call its API directly. */
+async function handleDashboardConfig(): Promise<Response> {
+    const resp = await fetchUpstream(DASHBOARD_CONFIG_URL, 60);
+    if (!resp.ok) {
+        return errResp(502);
+      }
+    const { xApiKey } = await resp.json() as { xApiKey?: string };
+    if (!xApiKey) {
+        return errResp(502);
+      }
+    return new Response(JSON.stringify({ xApiKey }), {
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache', ...CORS_HEADERS },
+      });
+}
+
 export default {
     async fetch(request: Request): Promise<Response> {
            // CORS preflight
@@ -198,7 +216,11 @@ export default {
         const u = new URL(request.url);
         const pathname = u.pathname;
 
-           // All paths must start with /Reports
+        if (pathname === '/dashboard/config') {
+            return await handleDashboardConfig();
+          }
+
+           // All other paths must start with /Reports
         if (!pathname.startsWith('/Reports')) {
             return errResp(404);
           }
